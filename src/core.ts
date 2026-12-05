@@ -1,4 +1,4 @@
-import { areaDir, areaOfSource, folderForMaterial } from "./areafolders";
+import { areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafolders";
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -1064,7 +1064,7 @@ export async function planTidy(p: FlowKitPlugin): Promise<{ items: TidyItem[]; k
 	if (taskTpl instanceof TFile) items.push({ target: taskTpl, why: "已经不用任务" });
 
 	// duplicate area: 投资 next to 投资交易
-	const dup = get(`${s.dirs.area}/投资`);
+	const dup = s.dirs.area ? get(`${s.dirs.area}/投资`) : null;
 	if (dup instanceof TFolder && get(`${s.dirs.area}/投资交易`)) {
 		if (await isBlankArea(p, dup)) items.push({ target: dup, why: "和「投资交易」重复，里面没写内容" });
 		else kept.push(`${dup.path}（里面有你写的内容，没删；需要的话手动合并到「投资交易」）`);
@@ -1074,7 +1074,7 @@ export async function planTidy(p: FlowKitPlugin): Promise<{ items: TidyItem[]; k
 
 	// test notes: short or "测试" names with nothing written inside
 	for (const f of p.app.vault.getMarkdownFiles()) {
-		if (isExcluded(s, f.path) || f.path.startsWith(s.dirs.area + "/")) continue;
+		if (isExcluded(s, f.path) || inAreaFolder(p, f.path) || (s.dirs.area && f.path.startsWith(s.dirs.area + "/"))) continue;
 		const short = /^\d{8}\s*-\s*\S{1,3}$/.test(f.basename);
 		if ((short || /测试|test/i.test(f.basename)) && (await isBlankFile(p, f))) items.push({ target: f, why: "测试时建的，里面没内容" });
 	}

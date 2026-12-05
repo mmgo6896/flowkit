@@ -10,7 +10,14 @@ import { asArray, ensureFolder, fileKind, fm, uniquePath } from "./utils";
  * Material that has no area yet goes to 笔记/ (write first, sort later).
  */
 
-export const areaDir = (p: FlowKitPlugin, area: string) => normalizePath(`${p.settings.dirs.area}/${area}`);
+/** area folders live at the vault root ("投资/") once dirs.area is "", else under it ("领域/投资/") */
+export const areaDirIn = (root: string, area: string) => normalizePath(root ? `${root}/${area}` : area);
+export const areaDir = (p: FlowKitPlugin, area: string) => areaDirIn(p.settings.dirs.area, area);
+
+/** is this path inside one of the area folders? */
+export function inAreaFolder(p: FlowKitPlugin, path: string, areas: string[] = areaNames(p)): boolean {
+	return areas.some((a) => path.startsWith(`${areaDir(p, a)}/`));
+}
 
 const linkName = (v: string) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].split("#")[0].split("/").pop()!.trim();
 
@@ -66,36 +73,61 @@ export interface AreaMove {
 	why: string;
 }
 
+/** the area folders go here (vault root) */
+const TARGET_ROOT = "";
+
 export function planAreaFolders(p: FlowKitPlugin): { moves: AreaMove[]; leftovers: string[] } {
 	const s = p.settings;
-	const areas = new Set(areaNames(p));
+	const names = areaNames(p);
+	const areas = new Set(names);
 	const moves: AreaMove[] = [];
 	const leftovers: string[] = [];
-	const inArea = (f: TFile) => f.path.startsWith(`${s.dirs.area}/`);
+	const to = (a: string) => areaDirIn(TARGET_ROOT, a);
+	const oldRoot = s.dirs.area ? normalizePath(s.dirs.area) : "";
+	const planned = new Set<string>();
+	const push = (m: AreaMove) => {
+		if (planned.has(m.file.path) || m.file.parent?.path === m.to) return;
+		planned.add(m.file.path);
+		moves.push(m);
+	};
 
-	// 1. area pages: 领域/投资.md → 领域/投资/投资.md
-	for (const a of filesOfKind(p, ["Area"])) {
-		const dir = areaDir(p, a.basename);
-		if (a.parent?.path !== dir) moves.push({ file: a, to: dir, why: "领域页" });
+	for (const a of names) {
+		if (p.app.vault.getAbstractFileByPath(to(a)) && !names.includes(a)) leftovers.push(`根目录已有「${a}」文件夹，里面的东西会和领域资料放在一起`);
 	}
 
-	// 2. everything in 信息/, plus source/info pages living elsewhere outside the area folders
+	// 1. area pages → 投资/投资.md
+	for (const a of filesOfKind(p, ["Area"])) push({ file: a, to: to(a.basename), why: "领域页" });
+
+	// 2. everything already inside the old 领域/ folder keeps its place inside the area
+	if (oldRoot) {
+		for (const f of p.app.vault.getFiles()) {
+			if (!f.path.startsWith(`${oldRoot}/`) || planned.has(f.path)) continue;
+			const rest = f.path.slice(oldRoot.length + 1).split("/");
+			if (rest.length > 1 && areas.has(rest[0])) {
+				const sub = rest.slice(1, -1).join("/");
+				push({ file: f, to: normalizePath(sub ? `${to(rest[0])}/${sub}` : to(rest[0])), why: "领域里的资料" });
+			} else if (f.extension === "md") {
+				const area = areaOfFile(p, f, areas);
+				push({ file: f, to: area ? to(area) : s.dirs.note, why: area ? "资料" : "还没归领域，先放笔记" });
+			} else push({ file: f, to: `${s.dirs.tool}/附件`, why: "附件" });
+		}
+	}
+
+	// 3. 信息/ and any material outside the area folders
 	const infoRoot = normalizePath(s.dirs.info);
-	const seen = new Set(moves.map((m) => m.file.path));
 	for (const f of p.app.vault.getFiles()) {
-		if (seen.has(f.path) || inArea(f)) continue;
+		if (planned.has(f.path)) continue;
+		if (names.some((a) => f.path.startsWith(`${to(a)}/`))) continue;
 		const inInfo = f.path.startsWith(`${infoRoot}/`);
 		const kind = f.extension === "md" ? fileKind(p.app, s, f) : null;
 		const material = kind === "Info" || (f.extension === "md" && isSourcePage(p, f));
 		if (!inInfo && !material) continue;
 		if (f.extension !== "md") {
-			moves.push({ file: f, to: `${s.dirs.tool}/附件`, why: "附件" });
+			push({ file: f, to: `${s.dirs.tool}/附件`, why: "附件" });
 			continue;
 		}
 		const area = areaOfFile(p, f, areas);
-		const to = folderForMaterial(p, area);
-		if (f.parent?.path === to) continue;
-		moves.push({ file: f, to, why: area ? (isSourcePage(p, f) ? "来源页" : "资料") : "还没归领域，先放笔记" });
+		push({ file: f, to: area ? to(area) : s.dirs.note, why: area ? (isSourcePage(p, f) ? "来源页" : "资料") : "还没归领域，先放笔记" });
 	}
 	if (!areas.size) leftovers.push("库里还没有领域页，资料都会先放进「笔记」");
 	return { moves, leftovers };
@@ -105,16 +137,19 @@ export async function runAreaFolders(p: FlowKitPlugin, moves: AreaMove[]): Promi
 	let n = 0;
 	for (const m of moves) {
 		await ensureFolder(p.app, m.to);
-		const base = m.file.basename;
 		const target = normalizePath(`${m.to}/${m.file.name}`);
-		const path = p.app.vault.getAbstractFileByPath(target) ? await uniquePath(p.app, m.to, base, m.file.extension) : target;
+		const path = p.app.vault.getAbstractFileByPath(target) ? await uniquePath(p.app, m.to, m.file.basename, m.file.extension) : target;
 		await p.app.fileManager.renameFile(m.file, path);
 		n++;
 	}
-	// remove the now-empty 信息 folder tree
-	const info = p.app.vault.getAbstractFileByPath(normalizePath(p.settings.dirs.info));
-	if (info instanceof TFolder) await removeEmpty(p, info);
+	// remove the now-empty 信息 / 领域 folder trees
+	for (const dir of [p.settings.dirs.info, p.settings.dirs.area]) {
+		if (!dir) continue;
+		const f = p.app.vault.getAbstractFileByPath(normalizePath(dir));
+		if (f instanceof TFolder) await removeEmpty(p, f);
+	}
 	p.settings.layout = "area-folders";
+	p.settings.dirs.area = TARGET_ROOT;
 	await p.saveSettings();
 	return n;
 }
@@ -132,15 +167,15 @@ export class AreaFoldersModal extends Modal {
 	}
 	onOpen() {
 		const { contentEl } = this;
-		this.titleEl.setText("资料归到领域文件夹");
+		this.titleEl.setText("把领域放到主目录");
 		const { moves, leftovers } = planAreaFolders(this.p);
 		if (!moves.length) {
-			contentEl.createEl("p", { text: "已经是领域文件夹的结构了，没有要移动的文件。" });
+			contentEl.createEl("p", { text: "领域已经在主目录了，没有要移动的文件。" });
 			return;
 		}
 		contentEl.createEl("p", {
 			cls: "setting-item-description",
-			text: `要移动 ${moves.length} 个文件。只是换位置，内容不变，所有链接会自动更新。「信息」文件夹清空后放进回收站。`,
+			text: `要移动 ${moves.length} 个文件：每个领域变成主目录下的一个文件夹（如「投资/」），领域页和它的资料都放在里面。只是换位置，内容不变，所有链接会自动更新。清空后的「信息」「领域」文件夹放进回收站。`,
 		});
 		const byTo = new Map<string, AreaMove[]>();
 		for (const m of moves) (byTo.get(m.to) ?? byTo.set(m.to, []).get(m.to)!).push(m);
@@ -161,7 +196,7 @@ export class AreaFoldersModal extends Modal {
 					.onClick(async () => {
 						b.setDisabled(true);
 						const n = await runAreaFolders(this.p, moves);
-						new Notice(`已移动 ${n} 个文件，资料都在各自的领域文件夹里了`);
+						new Notice(`已移动 ${n} 个文件，领域都在主目录了`);
 						this.close();
 					}),
 			);
