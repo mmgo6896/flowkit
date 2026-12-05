@@ -1,7 +1,9 @@
 name: release
+# 每次推到 main：如果 manifest.json 里的版本号还没有对应的发布，就自动打包发布
 on:
   push:
-    tags: ["*"]
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -12,12 +14,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm ci
-      - run: node esbuild.config.mjs production
-      - name: publish release
+      - name: read version
+        id: v
+        run: echo "version=$(node -p "require('./manifest.json').version")" >> "$GITHUB_OUTPUT"
+      - name: already released?
+        id: exists
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp dist/main.js main.js
-          gh release create "${GITHUB_REF_NAME}" main.js manifest.json styles.css \
-            --title "FlowKit ${GITHUB_REF_NAME}" --notes "FlowKit ${GITHUB_REF_NAME}"
+          if gh release view "${{ steps.v.outputs.version }}" >/dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.exists.outputs.yes != '1'
+        run: npm ci && node esbuild.config.mjs production && cp dist/main.js main.js
+      - if: steps.exists.outputs.yes != '1'
+        name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.v.outputs.version }}" main.js manifest.json styles.css \
+            --target "${GITHUB_SHA}" --title "FlowKit ${{ steps.v.outputs.version }}" --notes "FlowKit ${{ steps.v.outputs.version }}"
