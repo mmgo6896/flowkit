@@ -1,0 +1,188 @@
+import { App, TFile, TFolder, normalizePath, CachedMetadata } from "obsidian";
+import { moment, Moment, MomentInput } from "./moment";
+import type { FlowKitSettings, ObjectKind } from "./settings";
+import { OBJECT_KINDS } from "./settings";
+
+export const DAY = 86_400_000;
+
+export function m(d?: MomentInput) {
+	return moment(d);
+}
+
+export function ymd(d: Date | number = new Date()): string {
+	return moment(d).format("YYYY-MM-DD");
+}
+
+export function hm(d: Date | number = new Date()): string {
+	return moment(d).format("HH:mm");
+}
+
+export function uid(prefix = "id"): string {
+	return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function sanitizeFileName(name: string): string {
+	return name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export function parentPath(path: string): string {
+	const i = path.lastIndexOf("/");
+	return i < 0 ? "" : path.slice(0, i);
+}
+
+export async function ensureFolder(app: App, path: string): Promise<void> {
+	const p = normalizePath(path);
+	if (!p || p === "/") return;
+	const existing = app.vault.getAbstractFileByPath(p);
+	if (existing instanceof TFolder) return;
+	const parent = parentPath(p);
+	if (parent) await ensureFolder(app, parent);
+	try {
+		await app.vault.createFolder(p);
+	} catch {
+		/* race: created meanwhile */
+	}
+}
+
+export async function uniquePath(app: App, folder: string, base: string, ext = "md"): Promise<string> {
+	const clean = sanitizeFileName(base) || "未命名";
+	let candidate = normalizePath(folder ? `${folder}/${clean}.${ext}` : `${clean}.${ext}`);
+	let n = 2;
+	while (app.vault.getAbstractFileByPath(candidate)) {
+		candidate = normalizePath(folder ? `${folder}/${clean} ${n}.${ext}` : `${clean} ${n}.${ext}`);
+		n++;
+	}
+	return candidate;
+}
+
+export async function writeFile(app: App, path: string, content: string, overwrite = false): Promise<TFile> {
+	const p = normalizePath(path);
+	await ensureFolder(app, parentPath(p));
+	const existing = app.vault.getAbstractFileByPath(p);
+	if (existing instanceof TFile) {
+		if (overwrite) await app.vault.modify(existing, content);
+		return existing;
+	}
+	return app.vault.create(p, content);
+}
+
+export function asArray(v: unknown): string[] {
+	if (v == null || v === "") return [];
+	if (Array.isArray(v)) return v.filter((x) => x != null && x !== "").map((x) => String(x).trim());
+	return [String(v).trim()];
+}
+
+export function fm(app: App, file: TFile): Record<string, any> {
+	return app.metadataCache.getFileCache(file)?.frontmatter ?? {};
+}
+
+export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null | undefined): ObjectKind | null {
+	const raw = asArray(cache?.frontmatter?.[settings.typeProperty]);
+	for (let i = raw.length - 1; i >= 0; i--) {
+		const k = raw[i] as ObjectKind;
+		if (OBJECT_KINDS.includes(k)) return k;
+	}
+	return null;
+}
+
+export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
+	return kindOf(settings, app.metadataCache.getFileCache(file));
+}
+
+export function isExcluded(settings: FlowKitSettings, path: string, extra: string[] = []): boolean {
+	const folders = [...settings.excludedFolders, ...extra, ".trash"];
+	return folders.some((f) => f && (path === f || path.startsWith(f + "/")));
+}
+
+export function statusOf(app: App, settings: FlowKitSettings, file: TFile): string {
+	return asArray(fm(app, file)[settings.statusProperty])[0] ?? "";
+}
+
+/** Resolve [[links]] or plain strings in a frontmatter field to files */
+export function linkedFiles(app: App, file: TFile, value: unknown): TFile[] {
+	const out: TFile[] = [];
+	for (const raw of asArray(value)) {
+		const inner = raw.replace(/^\[\[/, "").replace(/\]\]$/, "").split("|")[0].split("#")[0].trim();
+		if (!inner) continue;
+		const dest = app.metadataCache.getFirstLinkpathDest(inner, file.path);
+		if (dest) out.push(dest);
+	}
+	return out;
+}
+
+export function linkTo(app: App, target: TFile, from: string): string {
+	return app.fileManager.generateMarkdownLink(target, from).replace(/^!/, "");
+}
+
+export function wikiLink(target: TFile): string {
+	return `[[${target.basename}]]`;
+}
+
+export function parseDate(v: unknown): Date | null {
+	if (v == null || v === "") return null;
+	const s = String(Array.isArray(v) ? v[0] : v).trim();
+	if (!s) return null;
+	const mm = moment(s, ["YYYY-MM-DDTHH:mm:ss", "YYYY-MM-DDTHH:mm", "YYYY-MM-DD HH:mm", "YYYY-MM-DD", "YYYYMMDD"], true);
+	if (mm.isValid()) return mm.toDate();
+	const loose = moment(s);
+	return loose.isValid() ? loose.toDate() : null;
+}
+
+export function hasTime(v: unknown): boolean {
+	return /\d{1,2}:\d{2}/.test(String(v ?? ""));
+}
+
+export function startOfDay(d: Date | number = new Date()): Date {
+	const x = new Date(d);
+	x.setHours(0, 0, 0, 0);
+	return x;
+}
+
+export function relativeDay(d: Date): string {
+	const diff = Math.round((startOfDay(d).getTime() - startOfDay().getTime()) / DAY);
+	if (diff === 0) return "今天";
+	if (diff === 1) return "明天";
+	if (diff === 2) return "后天";
+	if (diff === -1) return "昨天";
+	if (diff < 0) return `${-diff} 天前`;
+	if (diff < 7) return `${diff} 天后`;
+	return moment(d).format("M月D日");
+}
+
+export function countWords(text: string): number {
+	const body = text.replace(/^---[\s\S]*?\n---\s*\n?/, "").replace(/```[\s\S]*?```/g, "");
+	const cjk = (body.match(/[㐀-鿿豈-﫿]/g) ?? []).length;
+	const latin = (body.replace(/[㐀-鿿豈-﫿]/g, " ").match(/[A-Za-z0-9_'’-]+/g) ?? []).length;
+	return cjk + latin;
+}
+
+export function el<K extends keyof HTMLElementTagNameMap>(
+	parent: HTMLElement,
+	tag: K,
+	cls?: string,
+	text?: string,
+): HTMLElementTagNameMap[K] {
+	const e = parent.createEl(tag, { cls });
+	if (text != null) e.setText(text);
+	return e;
+}
+
+export function debounce<T extends (...a: any[]) => void>(fn: T, ms: number): T {
+	let t: number | undefined;
+	return ((...args: any[]) => {
+		window.clearTimeout(t);
+		t = window.setTimeout(() => fn(...args), ms);
+	}) as T;
+}
+
+const CN_DOW = ["日", "一", "二", "三", "四", "五", "六"];
+export function cnDow(d: Date | number | { day(): number }): string {
+	const n = typeof d === "object" && "day" in d ? d.day() : new Date(d as any).getDay();
+	return CN_DOW[n];
+}
+
+/** MM-DD, plus HH:mm when the time is not midnight */
+export function shortWhen(d: Date): string {
+	const t = d.getHours() || d.getMinutes() ? ` ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
+	return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}${t}`;
+}

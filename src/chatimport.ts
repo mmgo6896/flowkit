@@ -1,0 +1,332 @@
+import { App, Modal, Notice, Setting, TFile } from "obsidian";
+import { moment, Moment } from "./moment";
+import type FlowKitPlugin from "./main";
+import { ensureSource } from "./sources";
+import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
+import { IMG_WIDTH } from "./clean";
+
+/**
+ * Import a Substack chat thread from the JSON the page itself loads
+ * (DevTools → Network → the request with "post" + "replies" → Copy response).
+ * Several pages of the same thread can be given at once; they are merged and de-duplicated.
+ * Re-importing the same thread only rewrites its 原文 section — 摘要 / 我的想法 stay.
+ */
+
+export interface ChatMsg {
+	id: string;
+	parent: string | null;
+	at: Moment;
+	name: string;
+	isAuthor: boolean;
+	text: string;
+	images: string[];
+}
+
+export interface ChatThread {
+	postId: string;
+	channelId: string;
+	author: string;
+	title: string;
+	at: Moment;
+	link: string;
+	messages: ChatMsg[];
+}
+
+/** pull every JSON object out of a pasted blob (one or several responses back to back) */
+function jsonChunks(text: string): any[] {
+	const out: any[] = [];
+	let depth = 0;
+	let start = -1;
+	let inStr = false;
+	let esc = false;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (inStr) {
+			if (esc) esc = false;
+			else if (c === "\\") esc = true;
+			else if (c === '"') inStr = false;
+			continue;
+		}
+		if (c === '"') inStr = true;
+		else if (c === "{") {
+			if (depth === 0) start = i;
+			depth++;
+		} else if (c === "}") {
+			depth--;
+			if (depth === 0 && start >= 0) {
+				try {
+					out.push(JSON.parse(text.slice(start, i + 1)));
+				} catch {
+					/* not JSON — skip */
+				}
+				start = -1;
+			}
+		}
+	}
+	return out;
+}
+
+/** Substack image urls → a format every device can show (their originals can be .heic) */
+function viewable(url: string): string {
+	if (!/substack-post-media|substackcdn/.test(url) || /\/image\/fetch\//.test(url)) return url;
+	return `https://substackcdn.com/image/fetch/f_auto,q_auto:good,w_1456/${encodeURIComponent(url)}`;
+}
+
+/** "11/28付费订阅禁言群（以后每周开一个新群，方便查阅）" → "11-28付费订阅禁言群" */
+function shortTitle(body: unknown): string {
+	return String(body ?? "")
+		.split("\n")[0]
+		.replace(/[（(][^）)]*[）)]/g, "")
+		.replace(/\//g, "-")
+		.trim()
+		.slice(0, 40);
+}
+
+export function parseSubstackChat(text: string, tz = 480): ChatThread[] {
+	const T = (v: unknown) => moment(v as string).utcOffset(tz);
+	const threads = new Map<string, ChatThread>();
+	for (const j of jsonChunks(text)) {
+		const cp = j?.post?.communityPost;
+		const replies: any[] = Array.isArray(j?.replies) ? j.replies : Array.isArray(j?.comments) ? j.comments : [];
+		const postId: string | undefined = cp?.id ?? replies[0]?.comment?.post_id;
+		if (!postId) continue;
+		let t = threads.get(postId);
+		if (!t) {
+			const author = cp?.user?.name ?? j?.post?.user?.name ?? "";
+			const channel = cp?.channel_id ?? replies[0]?.trackingParameters?.item_community_channel_id ?? "";
+			t = {
+				postId,
+				channelId: channel,
+				author,
+				title: shortTitle(cp?.body),
+				at: T(cp?.created_at ?? replies[replies.length - 1]?.comment?.created_at),
+				link: channel ? `https://substack.com/chat/group/${channel}/post/${postId}` : "",
+				messages: [],
+			};
+			threads.set(postId, t);
+		} else {
+			if (!t.author && cp?.user?.name) t.author = cp.user.name;
+			if (!t.title && cp?.body) t.title = shortTitle(cp.body);
+		}
+		const authorId = cp?.user_id ?? cp?.user?.id;
+		for (const r of replies) {
+			const c = r?.comment;
+			if (!c?.id || c.status === "deleted" || t.messages.some((x) => x.id === c.id)) continue;
+			const imgs = new Set<string>();
+			for (const a of [...(c.mediaAttachments ?? []), ...(c.media_uploads ?? []), ...(c.threadMediaUploads ?? [])]) {
+				if (a?.url && (a.type ?? "image") === "image") imgs.add(a.url);
+			}
+			const text = String(c.body ?? c.raw_body ?? "").trim();
+			if (!text && !imgs.size) continue;
+			t.messages.push({
+				id: c.id,
+				parent: c.parent_id ?? null,
+				at: T(c.created_at),
+				name: r?.user?.name ?? "匿名",
+				isAuthor: (authorId != null && c.user_id === authorId) || c.user_pub_role === "admin",
+				text,
+				images: [...imgs].map(viewable),
+			});
+		}
+	}
+	for (const t of threads.values()) t.messages.sort((a, b) => a.at.valueOf() - b.at.valueOf());
+	return [...threads.values()];
+}
+
+/* ---------- markdown ---------- */
+
+const quoteLines = (s: string, depth: number) =>
+	s.split("\n").map((l) => `${"> ".repeat(depth)}${l}`.replace(/\s+$/, "") || ">".repeat(depth));
+
+function cardLines(m: ChatMsg, depth: number, kids: Map<string, ChatMsg[]>): string[] {
+	const title = [`**${m.name}**`, m.isAuthor ? "`作者`" : "", `*${m.at.format("HH:mm")}*`].filter(Boolean).join(" ");
+	const body: string[] = [];
+	if (m.text) body.push(m.text.replace(/\n{3,}/g, "\n\n"));
+	for (const u of m.images) body.push(`![|${IMG_WIDTH}](${u})`);
+	const out = [`${"> ".repeat(depth)}[!chat] ${title}`, ...quoteLines(body.join("\n\n"), depth)];
+	for (const k of kids.get(m.id) ?? []) out.push(">".repeat(depth), ...cardLines(k, depth + 1, kids));
+	return out;
+}
+
+export function threadMarkdown(t: ChatThread, level = 4): string {
+	const H = "#".repeat(level);
+	const ids = new Set(t.messages.map((m) => m.id));
+	const kids = new Map<string, ChatMsg[]>();
+	const roots: ChatMsg[] = [];
+	for (const m of t.messages) {
+		if (m.parent && ids.has(m.parent)) (kids.get(m.parent) ?? kids.set(m.parent, []).get(m.parent)!).push(m);
+		else roots.push(m);
+	}
+	const out: string[] = [];
+	let day = "";
+	for (const m of roots) {
+		const d = `${m.at.format("M月D日")} 周${"日一二三四五六"[m.at.day()]}`;
+		if (d !== day) {
+			out.push(`${H} ${d}`, "");
+			day = d;
+		}
+		out.push(...cardLines(m, 1, kids), "");
+	}
+	return out.join("\n").trim() + "\n";
+}
+
+/* ---------- writing notes ---------- */
+
+function findExisting(app: App, postId: string): TFile | null {
+	for (const f of app.vault.getMarkdownFiles()) {
+		const front = fm(app, f);
+		if (front["帖子ID"] === postId) return f;
+	}
+	return null;
+}
+
+/** 关联 used by earlier notes from the same source, so the new note lands in the same area */
+function relatedFor(p: FlowKitPlugin, source: string): string[] {
+	let best: { t: number; rel: string[] } | null = null;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const front = fm(p.app, f);
+		if (!asArray(front["来源"]).some((s) => s.includes(`[[${source}`))) continue;
+		const rel = asArray(front["关联"]);
+		if (rel.length && (!best || f.stat.mtime > best.t)) best = { t: f.stat.mtime, rel };
+	}
+	return best?.rel ?? [];
+}
+
+function replaceSection(doc: string, heading: string, content: string): string | null {
+	const m = doc.match(new RegExp(`^(#{1,6})[ \\t]*${heading}[ \\t]*$`, "m"));
+	if (!m || m.index === undefined) return null;
+	const start = m.index + m[0].length;
+	const rest = doc.slice(start);
+	const next = rest.match(new RegExp(`^#{1,${m[1].length}}[ \\t]+\\S`, "m"));
+	const end = next && next.index !== undefined ? start + next.index : doc.length;
+	return `${doc.slice(0, start)}\n\n${content.trim()}\n\n${doc.slice(end).replace(/^\n+/, "")}`.replace(/\n{3,}$/, "\n");
+}
+
+/** every message ever imported for a thread is kept here, so importing one more page never loses older ones */
+async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
+	const dir = `${p.settings.dirs.tool}/附件/聊天记录`;
+	const path = `${dir}/${t.postId}.json`;
+	const tz = t.at.utcOffset();
+	const v = p.app.vault;
+	const old = v.getAbstractFileByPath(path);
+	let saved: any[] = [];
+	if (old instanceof TFile) {
+		try {
+			saved = JSON.parse(await v.read(old)).messages ?? [];
+		} catch {
+			saved = [];
+		}
+	}
+	const byId = new Map<string, ChatMsg>();
+	for (const m of saved) byId.set(m.id, { ...m, at: moment(m.at).utcOffset(tz) });
+	for (const m of t.messages) byId.set(m.id, m);
+	t.messages = [...byId.values()].sort((a, b) => a.at.valueOf() - b.at.valueOf());
+	const data = JSON.stringify(
+		{ postId: t.postId, author: t.author, title: t.title, link: t.link, messages: t.messages.map((m) => ({ ...m, at: m.at.toISOString() })) },
+		null,
+		1,
+	);
+	await ensureFolder(p.app, dir);
+	if (old instanceof TFile) await v.modify(old, data);
+	else await v.create(path, data);
+}
+
+export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Promise<TFile[]> {
+	const files: TFile[] = [];
+	for (const t of threads) {
+		await mergeArchive(p, t);
+		const author = t.author || "Substack";
+		await ensureSource(p, author);
+		const body = threadMarkdown(t);
+		const existing = findExisting(p.app, t.postId);
+		if (existing) {
+			await p.app.vault.process(existing, (doc) => replaceSection(doc, "原文", body) ?? `${doc.trimEnd()}\n\n### 原文\n\n${body}`);
+			await p.app.fileManager.processFrontMatter(existing, (f) => {
+				f["条数"] = t.messages.length;
+			});
+			files.push(existing);
+			continue;
+		}
+		const rel = relatedFor(p, author);
+		const yaml = [
+			"---",
+			`${p.settings.typeProperty}:`,
+			"  - Info",
+			"来源:",
+			`  - "[[${author}]]"`,
+			...(rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : ["关联:"]),
+			`日期: "${t.at.format("YYYY-MM-DD")}"`,
+			...(t.link ? [`链接: "${t.link}"`] : []),
+			`帖子ID: "${t.postId}"`,
+			`条数: ${t.messages.length}`,
+			`创建日期: "${moment().format("YYYY-MM-DD")}"`,
+			"---",
+		];
+		const doc = [...yaml, "", "### 摘要", "", "- ", "", "### 原文", "", body, "### 我的想法", "", "- ", ""].join("\n");
+		const folder = p.settings.dirs.info;
+		await ensureFolder(p.app, folder);
+		const title = sanitizeFileName(`${author} · ${t.title || t.at.format("M月D日")}`).slice(0, 80);
+		const path = await uniquePath(p.app, folder, title);
+		files.push(await writeFile(p.app, path, doc));
+	}
+	return files;
+}
+
+/* ---------- modal ---------- */
+
+export class ChatImportModal extends Modal {
+	private text = "";
+	constructor(private plugin: FlowKitPlugin) {
+		super(plugin.app);
+	}
+	onOpen() {
+		const { contentEl } = this;
+		this.titleEl.setText("导入聊天记录（Substack JSON）");
+		contentEl.createEl("p", {
+			cls: "setting-item-description",
+			text: "把开发者工具里复制的响应粘贴进来，或选择保存好的 .json 文件。可以一次放多段（同一个帖子的多页），会自动合并去重；同一个帖子再次导入只更新「原文」。",
+		});
+		const ta = contentEl.createEl("textarea", { cls: "fk-import-text", attr: { rows: "8", placeholder: '{ "post": …, "replies": [ … ] }' } });
+		ta.addEventListener("input", () => (this.text = ta.value));
+		const file = contentEl.createEl("input", { attr: { type: "file", accept: ".json,.txt,application/json", multiple: "" } });
+		file.addClass("fk-import-file");
+		file.addEventListener("change", async () => {
+			const parts: string[] = [];
+			for (const f of Array.from(file.files ?? [])) parts.push(await f.text());
+			this.text = [ta.value, ...parts].filter(Boolean).join("\n");
+			ta.value = this.text.length > 20000 ? `${this.text.slice(0, 2000)}\n…（已读入 ${file.files?.length ?? 0} 个文件，共 ${Math.round(this.text.length / 1024)} KB）` : this.text;
+		});
+		new Setting(contentEl)
+			.setName("按哪个时区显示时间")
+			.setDesc("A 股相关建议用北京时间，盘中消息的时间才对得上")
+			.addDropdown((d) =>
+				d
+					.addOptions({ "480": "北京时间", local: "本机时间" })
+					.setValue(this.plugin.settings.chatTz === undefined || this.plugin.settings.chatTz === 480 ? "480" : "local")
+					.onChange(async (v) => {
+						this.plugin.settings.chatTz = v === "local" ? moment().utcOffset() : 480;
+						await this.plugin.saveSettings();
+					}),
+			);
+		new Setting(contentEl).addButton((b) =>
+			b
+				.setButtonText("导入")
+				.setCta()
+				.onClick(async () => {
+					const threads = parseSubstackChat(this.text, this.plugin.settings.chatTz ?? 480);
+					if (!threads.length || !threads.some((t) => t.messages.length)) {
+						new Notice("没认出聊天内容：请确认复制的是含有 post 和 replies 的那个响应");
+						return;
+					}
+					const files = await importThreads(this.plugin, threads);
+					const n = threads.reduce((s, t) => s + t.messages.length, 0);
+					new Notice(`已导入 ${n} 条消息`);
+					this.close();
+					if (files[0]) await this.app.workspace.getLeaf(false).openFile(files[0]);
+				}),
+		);
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}

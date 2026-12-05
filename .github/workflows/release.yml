@@ -1,0 +1,23 @@
+name: release
+on:
+  push:
+    tags: ["*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: node esbuild.config.mjs production
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/main.js main.js
+          gh release create "${GITHUB_REF_NAME}" main.js manifest.json styles.css \
+            --title "FlowKit ${GITHUB_REF_NAME}" --notes "FlowKit ${GITHUB_REF_NAME}"

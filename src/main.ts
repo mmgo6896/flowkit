@@ -1,0 +1,266 @@
+import { startChatWatch } from "./chatwatch";
+import { ChatImportModal } from "./chatimport";
+import { cleanCurrent } from "./clean";
+import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { ACTIONS, actionById } from "./actions";
+import {
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+} from "./core";
+import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
+import { REPORT_VIEW, ReportView } from "./report";
+import { FocusService, ReminderService, ScheduleModal, selectionToScratch, timestampExtension } from "./services";
+import { FlowKitSettings, mergeSettings, migrateSettings } from "./settings";
+import { TodoIndex, setDueOnCurrentLine } from "./todos";
+import { addExplorerButton, collapseAll, smartExpand, toggleSmart } from "./explorer";
+import { ConvertTasksModal, ensureTemplateHealthFields } from "./health";
+import { FlowKitSettingTab } from "./settings-tab";
+
+export default class FlowKitPlugin extends Plugin {
+	settings!: FlowKitSettings;
+	router!: Router;
+	reminders!: ReminderService;
+	focus!: FocusService;
+	todos!: TodoIndex;
+	private statusEl: HTMLElement | null = null;
+
+	async onload() {
+		const raw = await this.loadData();
+		this.settings = mergeSettings(raw);
+		if (!raw) {
+			// first run: reuse an existing FLO.W-style template folder if the vault has one
+			await this.saveSettings();
+		}
+		if (migrateSettings(this.settings)) await this.saveSettings();
+		this.router = new Router(this);
+		this.todos = new TodoIndex(this);
+		this.reminders = new ReminderService(this);
+		this.focus = new FocusService(this);
+
+		this.registerView(PANEL_VIEW, (leaf) => new FlowPanelView(leaf, this));
+		this.registerView(REPORT_VIEW, (leaf) => new ReportView(leaf, this));
+		this.addSettingTab(new FlowKitSettingTab(this.app, this));
+		this.applyTheme();
+
+		this.addRibbonIcon("waves", "FlowKit 面板", () => this.openPanel("dock"));
+		this.addRibbonIcon("presentation", "FlowKit 报表", () => this.openReport());
+		this.addRibbonIcon("zap", "FlowKit 速记", () => this.openPanel("capture"));
+
+		this.registerCommands();
+		this.registerEditorExtension(timestampExtension(this));
+
+		// routing
+		this.registerEvent(this.app.metadataCache.on("changed", (file) => {
+			window.setTimeout(() => void this.router.handle(file), 250);
+			if (this.todos.ready) void this.todos.update(file);
+		}));
+		this.registerEvent(this.app.vault.on("delete", (f) => this.todos.remove(f.path)));
+		this.registerEvent(this.app.vault.on("rename", (f, old) => f instanceof TFile && this.todos.rename(old, f)));
+
+		// focus status bar
+		this.statusEl = this.addStatusBarItem();
+		this.statusEl.addClass("fk-status");
+		this.statusEl.onclick = () => this.openPanel("focus");
+		this.focus.onChange(() => this.updateStatus());
+		this.updateStatus();
+
+		// file menu
+		this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
+			if (!(file instanceof TFile) || file.extension !== "md") return;
+			menu.addItem((i) => i.setTitle("FlowKit：排期 / 提醒").setIcon("alarm-clock").onClick(() => new ScheduleModal(this, file).open()));
+			menu.addItem((i) => i.setTitle("FlowKit：标记完成 / 重新打开").setIcon("circle-check-big").onClick(() => completeObject(this, file)));
+		}));
+		this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor) => {
+			if (!this.settings.features.scratch || !editor.getSelection()) return;
+			menu.addItem((i) => i.setTitle("复制到 FlowKit 草稿").setIcon("notebook-pen").onClick(() => selectionToScratch(this, editor, false)));
+			menu.addItem((i) => i.setTitle("移动到 FlowKit 草稿").setIcon("scissors").onClick(() => selectionToScratch(this, editor, true)));
+		}));
+
+		this.app.workspace.onLayoutReady(async () => {
+			const moved = await flattenTemplates(this);
+			if (moved) new Notice(`FlowKit：模板已整理到「工具/模板」（${moved} 个）`);
+			// creates only what is missing (folders, templates, home bases); never overwrites
+			const rn = await renameInvestArea(this);
+			if (rn) new Notice(`FlowKit：${rn}`, 8000);
+			const up = await upgradeHomeBases(this);
+			if (up) new Notice(`FlowKit：${up}`);
+			const n = await setupVault(this);
+			await ensureTemplateHealthFields(this);
+			await this.todos.build();
+			addExplorerButton(this);
+			startChatWatch(this);
+			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
+			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);
+			if (n) new Notice(`FlowKit 补齐了 ${n} 个缺失的模板 / 总览文件`);
+			if (this.settings.features.reminders) this.reminders.start();
+			await this.startupOpen();
+		});
+	}
+
+	onunload() {
+		this.reminders.stop();
+		this.focus.stop(true);
+		document.body.removeClass(...[...document.body.classList].filter((c) => c.startsWith("fk-theme-") || c === "fk-pnl-us"));
+	}
+
+	async saveSettings() {
+		await this.saveData(this.settings);
+	}
+
+	runAction(id: string) {
+		return actionById(id)?.run(this);
+	}
+
+	applyTheme() {
+		const body = document.body;
+		[...body.classList].filter((c) => c.startsWith("fk-theme-")).forEach((c) => body.removeClass(c));
+		body.addClass(`fk-theme-${this.settings.theme.color}`);
+		body.toggleClass("fk-pnl-us", this.settings.theme.pnl === "us");
+	}
+
+	private updateStatus() {
+		if (!this.statusEl) return;
+		const f = this.focus;
+		if (f.phase === "idle" || !this.settings.features.focus) {
+			this.statusEl.empty();
+			this.statusEl.hide();
+			return;
+		}
+		this.statusEl.show();
+		const left = f.leftMs;
+		const mm = String(Math.floor(left / 60000)).padStart(2, "0");
+		const ss = String(Math.floor((left % 60000) / 1000)).padStart(2, "0");
+		this.statusEl.setText(`${f.phase === "break" ? "☕" : f.phase === "paused" ? "⏸" : "🍅"} ${mm}:${ss}`);
+	}
+
+	/* ---------- views ---------- */
+	async openPanel(tab: PanelTab = "dock") {
+		let leaf: WorkspaceLeaf | null = this.app.workspace.getLeavesOfType(PANEL_VIEW)[0] ?? null;
+		if (!leaf) {
+			leaf = this.app.workspace.getRightLeaf(false);
+			await leaf?.setViewState({ type: PANEL_VIEW, active: true });
+		}
+		if (!leaf) return;
+		await this.app.workspace.revealLeaf(leaf);
+		await (leaf as any).loadIfDeferred?.();
+		let v = leaf.view;
+		if (!(v instanceof FlowPanelView)) {
+			// a stale tab left from an older plugin build: rebuild it
+			await leaf.setViewState({ type: PANEL_VIEW, active: true });
+			v = leaf.view;
+		}
+		if (v instanceof FlowPanelView) v.setTab(tab);
+	}
+
+	async openReport() {
+		if (!this.settings.features.reports) return void new Notice("报表功能已关闭");
+		const existing = this.app.workspace.getLeavesOfType(REPORT_VIEW)[0];
+		if (existing) {
+			await this.app.workspace.revealLeaf(existing);
+			await (existing as any).loadIfDeferred?.();
+			if (existing.view instanceof ReportView) {
+				existing.view.refresh();
+				return;
+			}
+			// stale / half-loaded tab: rebuild it in place
+			await existing.setViewState({ type: REPORT_VIEW, active: true });
+			return;
+		}
+		const leaf = this.app.workspace.getLeaf("tab");
+		await leaf.setViewState({ type: REPORT_VIEW, active: true });
+	}
+
+	refreshPanels() {
+		for (const l of this.app.workspace.getLeavesOfType(PANEL_VIEW)) if (l.view instanceof FlowPanelView) l.view.render();
+	}
+
+	private async startupOpen() {
+		const s = this.settings;
+		if (s.startupOpen === "report") await this.openReport();
+		else if (s.startupOpen === "daily") await openPeriodic(this, "day");
+		else if (s.startupOpen === "custom" && s.startupPath) {
+			const f = this.app.vault.getAbstractFileByPath(s.startupPath);
+			if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f);
+		}
+	}
+
+	/* ---------- commands ---------- */
+	private registerCommands() {
+		const cmd = (id: string, name: string, callback: () => unknown) => this.addCommand({ id, name: `${name}`, callback: () => void callback() });
+		cmd("open-panel", "打开面板", () => this.openPanel("dock"));
+		cmd("open-report", "打开报表", () => this.openReport());
+		cmd("open-capture", "打开速记", () => this.openPanel("capture"));
+		cmd("open-focus", "打开专注", () => this.openPanel("focus"));
+		cmd("open-checkin", "打开打卡", () => this.openPanel("checkin"));
+		cmd("open-scratch", "打开草稿", () => this.openPanel("scratch"));
+
+		cmd("create-project", "创建项目", () => new CreateObjectModal(this, "Project").open());
+		cmd("create-note", "创建笔记", () => new CreateObjectModal(this, "Note").open());
+		cmd("create-area", "创建领域", () => new CreateObjectModal(this, "Area").open());
+		cmd("create-info", "创建信息", () => new CreateObjectModal(this, "Info").open());
+
+		cmd("top-design", "打开顶层设计", () => openTopDesign(this));
+		cmd("today", "打开今日日笔记", () => openPeriodic(this, "day"));
+		cmd("trade-review", "打开今日交易复盘", () => openTradeReview(this));
+		cmd("this-week", "打开本周笔记", () => openPeriodic(this, "week"));
+		cmd("this-month", "打开本月笔记", () => openPeriodic(this, "month"));
+		cmd("this-quarter", "打开本季笔记", () => openPeriodic(this, "quarter"));
+		cmd("this-year", "打开本年笔记", () => openPeriodic(this, "year"));
+
+		cmd("complete", "标记当前对象完成 / 重新打开", () => completeObject(this, this.app.workspace.getActiveFile()));
+		cmd("schedule", "排期 / 提醒", () => {
+			const f = this.app.workspace.getActiveFile();
+			f ? new ScheduleModal(this, f).open() : new Notice("没有打开的文件");
+		});
+		cmd("relate-area", "添加关联：领域", () => pickRelation(this, ["Area"]));
+		cmd("relate-project", "添加关联：项目", () => pickRelation(this, ["Project"]));
+		cmd("relate-task", "添加关联：任务", () => pickRelation(this, ["Task"]));
+		cmd("relate-note", "添加关联：笔记", () => pickRelation(this, ["Note"]));
+		cmd("relate-info", "添加关联：信息", () => pickRelation(this, ["Info"]));
+		cmd("relate-recent", "添加关联：最近打开", () => pickRelation(this, "recent"));
+		cmd("insert-projects-base", "插入关联项目 Base", () => insertRelatedBase(this, "Project"));
+		cmd("insert-notes-base", "插入关联笔记 Base", () => insertRelatedBase(this, "Note"));
+		cmd("insert-info-base", "插入关联信息 Base", () => insertRelatedBase(this, "Info"));
+		cmd("insert-project-type", "插入项目类型模板", () => insertProjectType(this));
+		cmd("area-health", "领域体检", () => new AreaHealthModal(this).open());
+		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
+		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
+		this.addCommand({ id: "import-chat", name: "导入聊天记录（Substack JSON）", callback: () => new ChatImportModal(this).open() });
+		this.addCommand({ id: "clean-paste", name: "整理粘贴的聊天/评论（去点赞数、换日期、回复变引用）", editorCallback: (e, v) => v instanceof MarkdownView && cleanCurrent(this, e, v) });
+		this.registerEvent(
+			this.app.workspace.on("editor-menu", (menu, editor, view) => {
+				if (!(view instanceof MarkdownView)) return;
+				menu.addItem((i) => i.setTitle(editor.getSelection().trim() ? "FlowKit：整理选中的聊天/评论" : "FlowKit：整理这页的聊天/评论").setIcon("sparkles").onClick(() => cleanCurrent(this, editor, view)));
+			}),
+		);
+		this.addCommand({ id: "set-due", name: "给当前行待办设置日期（📅）", editorCallback: () => setDueOnCurrentLine(this) });
+		cmd("smart-expand", "文件列表：智能展开（第一层，大文件夹不展开）", () => smartExpand(this));
+		cmd("collapse-all", "文件列表：全部收起", () => collapseAll(this));
+		cmd("toggle-smart", "文件列表：智能展开 / 收起", () => toggleSmart(this));
+		cmd("tidy", "清理杂项（面试资料、重复领域、空 Base）", () => new TidyModal(this).open());
+		cmd("simplify", "简化文件夹结构（项目平铺、关闭自动路由）", () => new SimplifyModal(this).open());
+		cmd("flatten-notes", "整理笔记结构（全部按时间放进笔记文件夹）", () => new FlattenModal(this).open());
+		cmd("route-all", "整理全库路由", async () => new Notice(`已移动 ${await this.router.routeAll()} 个文件`));
+		cmd("setup", "初始化库结构", async () => new Notice(`完成，新建 ${await setupVault(this)} 个文件`));
+		cmd("focus-start", "开始 / 暂停专注", () => {
+			const f = this.focus;
+			if (f.phase === "idle") f.start();
+			else if (f.phase === "paused") f.resume();
+			else f.pause();
+		});
+		cmd("focus-stop", "结束专注", () => this.focus.stop());
+
+		this.addCommand({
+			id: "copy-to-scratch", name: "复制选中内容到草稿",
+			editorCallback: (editor) => void selectionToScratch(this, editor, false),
+		});
+		this.addCommand({
+			id: "move-to-scratch", name: "移动选中内容到草稿",
+			editorCallback: (editor) => void selectionToScratch(this, editor, true),
+		});
+		// every dock action is also a command
+		for (const a of ACTIONS) {
+			if (["create-task", "create-project", "create-note", "create-area", "create-info", "open-report", "trade-review", "cleanup-samples", "flatten-notes", "convert-tasks", "simplify", "tidy", "top-design"].includes(a.id)) continue;
+			this.addCommand({ id: `action-${a.id}`, name: `动作：${a.label}`, callback: () => void a.run(this) });
+		}
+	}
+}

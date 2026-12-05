@@ -1,0 +1,351 @@
+import type { FlowKitSettings, ObjectKind } from "./settings";
+
+/* ---------- object templates ---------- */
+
+function front(settings: FlowKitSettings, kind: ObjectKind, fields: string[]): string[] {
+	return ["---", `${settings.typeProperty}:`, `  - ${kind}`, ...fields, "---"];
+}
+
+/** the info table on an area page: grouped by source (who wrote it) */
+export function areaInfoBase(settings: FlowKitSettings): string[] {
+	const tp = settings.typeProperty;
+	return [
+		"```base",
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("Info")`,
+		"    - or:",
+		"        - note[\"关联\"].contains(this.file.asLink())",
+		"        - note[\"关联\"] == this.file.asLink()",
+		"        - file.hasLink(this.file)",
+		"views:",
+		"  - type: table",
+		"    name: 按来源",
+		"    order:",
+		"      - file.name",
+		"      - file.ctime",
+		"    sort:",
+		"      - property: file.name",
+		"        direction: DESC",
+		"    groupBy:",
+		"      property: 来源",
+		"      direction: ASC",
+		"  - type: table",
+		"    name: 最近收藏",
+		"    order:",
+		"      - file.name",
+		"      - 来源",
+		"      - file.ctime",
+		"    sort:",
+		"      - property: file.ctime",
+		"        direction: DESC",
+		"```",
+	];
+}
+
+export function relatedBase(settings: FlowKitSettings, kind: "Task" | "Project" | "Note" | "Info", title: string, relField: string): string[] {
+	const tp = settings.typeProperty;
+	if (kind === "Info" && relField === "关联") return [`### ${title}`, "", ...areaInfoBase(settings), ""];
+	return [
+		`### ${title}`,
+		"",
+		"```base",
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("${kind}")`,
+		"    - or:",
+		`        - note["${relField}"].contains(this.file.asLink())`,
+		`        - note["${relField}"] == this.file.asLink()`,
+		"        - file.hasLink(this.file)",
+		"views:",
+		"  - type: table",
+		`    name: ${title}`,
+		"    order:",
+		"      - file.name",
+		kind === "Note" ? "      - 关联领域" : `      - ${settings.statusProperty}`,
+		"      - file.mtime",
+		"    sort:",
+		"      - property: file.mtime",
+		"        direction: DESC",
+		"```",
+		"",
+	];
+}
+
+export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKind): string {
+	const st = settings.statusProperty;
+	switch (kind) {
+		case "Task":
+			return [
+				...front(settings, kind, [`${st}:`, "  - Doing", "计划开始:", "计划结束:", "完成时间:", "关联项目:", "备注:"]),
+				"",
+				"### 要做什么",
+				"",
+				"- [ ] ",
+				"",
+				"### 过程记录",
+				"",
+				"- ",
+				"",
+			].join("\n");
+		case "Project":
+			return [
+				...front(settings, kind, [`${st}:`, "  - Doing", "项目类型:", "计划开始:", "计划结束:", "完成时间:", "关联领域:", "备注:"]),
+				"",
+				"### 目标与边界",
+				"",
+				"- 想达成：",
+				"- 怎样算完成：",
+				"- 不做什么：",
+				"",
+				"### 里程碑",
+				"",
+				"- [ ] ",
+				"",
+				...relatedBase(settings, "Task", "项目任务", "关联项目"),
+				...relatedBase(settings, "Note", "项目笔记", "关联项目"),
+				"### 复盘",
+				"",
+				"- 做得好的：",
+				"- 可以更好的：",
+				"",
+			].join("\n");
+		case "Note":
+			return [
+				...front(settings, kind, ["关联领域:", "关联项目:", "备注:"]),
+				"",
+				"",
+			].join("\n");
+		case "Area":
+			return [
+				...front(settings, kind, ["创建日期: \"{{date}}\"", "备注:"]),
+				"",
+				...relatedBase(settings, "Project", "进行中的项目", "关联领域"),
+				...relatedBase(settings, "Note", "领域笔记", "关联领域"),
+				...relatedBase(settings, "Info", "领域资料", "关联"),
+			].join("\n");
+		case "Info":
+			return [
+				...front(settings, kind, [`${st}:`, "  - Todo", "来源:", "关联:", "创建日期: \"{{date}}\"", "备注:"]),
+				"",
+				"### 摘要",
+				"",
+				"- ",
+				"",
+				"### 我的想法",
+				"",
+				"- ",
+				"",
+			].join("\n");
+	}
+}
+
+export const PROJECT_TYPE_TEMPLATES: Record<string, string[]> = {
+	"交付型": ["### 交付物清单", "", "- [ ] ", "", "### 验收标准", "", "- ", ""],
+	"学习型": ["### 学习路线", "", "1. ", "", "### 资料清单", "", "- ", "", "### 输出计划", "", "- ", ""],
+	"活动型": ["### 时间线", "", "| 时间 | 事项 | 负责人 |", "| --- | --- | --- |", "|  |  |  |", "", "### 物料与预算", "", "- ", ""],
+	"习惯型": ["### 节奏", "", "- 频率：", "- 最小行动：", "", "### 追踪", "", "- ", ""],
+};
+
+/* ---------- periodic templates ---------- */
+
+function periodicFront(settings: FlowKitSettings): string[] {
+	return ["---", `${settings.typeProperty}:`, "  - Note", "关联领域:", "关联项目:", "---", ""];
+}
+
+export function defaultPeriodicTemplate(settings: FlowKitSettings, period: "day" | "week" | "month" | "quarter" | "year"): string {
+	const f = period === "day"
+		? ["---", `${settings.typeProperty}:`, "  - Note", ...settings.health.map((h) => `${h.key}:`), "---", ""]
+		: periodicFront(settings);
+	const bodies: Record<typeof period, string[]> = {
+		day: ["### 今天最重要的三件事", "", "- [ ] ", "- [ ] ", "- [ ] ", "", settings.capture.sectionHeading, "", "", "### 晚间回顾", "", "- 今天的收获：", "- 明天的第一步：", ""],
+		week: ["### 本周焦点", "", "- ", "", "### 发生了什么", "", "- ", "", "### 回看", "", "- 推进了：", "- 卡住了：", "- 想保留的做法：", "", "### 下周", "", "- ", ""],
+		month: ["### 本月主题", "", "- ", "", "### 阶段成果", "", "- ", "", "### 回看", "", "- 最大的变化：", "- 还没解决的：", "- 想坚持的判断：", ""],
+		quarter: ["### 季度目标", "", "- ", "", "### 领域进展", "", "- ", "", "### 回看与调整", "", "- ", ""],
+		year: ["### 年度关键词", "", "- ", "", "### 年度目标", "", "- ", "", "### 年度回顾", "", "- ", ""],
+	};
+	return [...f, ...bodies[period]].join("\n");
+}
+
+/* ---------- home bases ---------- */
+
+export function projectsOverviewBase(settings: FlowKitSettings): string {
+	return homeBases(settings)["项目总览.base"];
+}
+
+export function homeBases(settings: FlowKitSettings): Record<string, string> {
+	const tp = settings.typeProperty;
+	const st = settings.statusProperty;
+	const kindFilter = (k: string) => `    - note["${tp}"].contains("${k}")`;
+	const table = (name: string, filters: string[], order: string[], sort = "file.mtime") =>
+		[
+			"  - type: table",
+			`    name: ${name}`,
+			...(filters.length ? ["    filters:", "      and:", ...filters.map((f) => `        - ${f.startsWith("!") ? `'${f}'` : f}`)] : []),
+			"    order:",
+			...order.map((o) => `      - ${o}`),
+			"    sort:",
+			`      - property: ${sort}`,
+			"        direction: DESC",
+		];
+	const head = (k: string) => ["filters:", "  and:", kindFilter(k), `    - '!file.inFolder("${settings.dirs.tool}")'`, "views:"];
+	const sq = (s: string) => s.replace(/"/g, '\\"');
+
+	return {
+		"项目总览.base": [
+			...head("Project"),
+			...table("进行中", [`!note["${st}"].contains("Done")`], ["file.name", st, "计划结束", "关联领域"]),
+			...table("按领域分组", [`!note["${st}"].contains("Done")`], ["file.name", st, "计划结束"]),
+			"    groupBy:",
+			"      property: 关联领域",
+			"      direction: ASC",
+			...table("已完成", [`note["${st}"].contains("Done")`], ["file.name", "完成时间", "关联领域"], "完成时间"),
+			...table("全部项目", [], ["file.name", st, "关联领域", "计划结束"]),
+		].join("\n") + "\n",
+		"笔记总览.base": notesOverviewBase(settings),
+		"信息总览.base": infoOverviewBase(settings),
+	};
+}
+
+const PERIODIC_NAMES = ["日笔记", "周笔记", "月笔记", "季笔记", "年笔记"];
+
+export function notesOverviewBase(settings: FlowKitSettings): string {
+	const tp = settings.typeProperty;
+	const isPeriodic = PERIODIC_NAMES.map((n) => `file.name.contains("${n}")`);
+	const view = (name: string, filters: string[], or = false) => [
+		"  - type: table",
+		`    name: ${name}`,
+		...(filters.length
+			? ["    filters:", `      ${or ? "or" : "and"}:`, ...filters.map((f) => `        - ${f.startsWith("!") ? `'${f}'` : f}`)]
+			: []),
+		"    order:",
+		"      - file.name",
+		"      - 关联领域",
+		"      - file.mtime",
+		"    sort:",
+		"      - property: file.name",
+		"        direction: DESC",
+	];
+	return [
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("Note")`,
+		`    - '!file.inFolder("${settings.dirs.tool}")'`,
+		"views:",
+		...view("全部（按时间）", []),
+		...view("想法", [...isPeriodic.map((x) => `!${x}`), `!file.name.contains("交易复盘")`]),
+		...view("日记", isPeriodic, true),
+		"  - type: table",
+		"    name: 交易复盘",
+		"    filters:",
+		"      or:",
+		'        - note["复盘类型"] == "交易"',
+		'        - file.name.contains("交易复盘")',
+		"    order:",
+		"      - file.name",
+		"      - 盈亏",
+		"      - 仓位",
+		"      - 情绪",
+		"      - 犯错",
+		"    sort:",
+		"      - property: file.name",
+		"        direction: DESC",
+	].join("\n") + "\n";
+}
+
+export function infoOverviewBase(settings: FlowKitSettings): string {
+	const tp = settings.typeProperty;
+	const view = (name: string, group?: string, sort = "file.name", dir = "ASC") => [
+		"  - type: table",
+		`    name: ${name}`,
+		"    order:",
+		"      - file.name",
+		"      - 来源",
+		"      - 关联",
+		"      - file.ctime",
+		"    sort:",
+		`      - property: ${sort}`,
+		`        direction: ${dir}`,
+		...(group ? ["    groupBy:", `      property: ${group}`, "      direction: ASC"] : []),
+	];
+	return [
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("Info")`,
+		`    - '!file.inFolder("${settings.dirs.tool}")'`,
+		"views:",
+		...view("最近收藏", undefined, "file.ctime", "DESC"),
+		...view("按来源分组", "来源"),
+		...view("按领域分组", "关联"),
+		...view("全部（按名称）"),
+	].join("\n") + "\n";
+}
+
+/** 主页/顶层设计: one plain page, a section per area, written by hand */
+export function topDesignContent(areaNames: string[]): string {
+	const names = areaNames.length ? areaNames : ["健康", "人生", "生活", "生意", "投资"];
+	return names.map((n) => `## ${n}\n\n- \n`).join("\n");
+}
+
+/** the 1.9.2 generated page, used to recognise an untouched copy */
+/** 主页/顶层设计: what the user writes on top, live summaries below */
+export function legacyTopDesignContent(settings: FlowKitSettings): string {
+	const tp = settings.typeProperty;
+	const st = settings.statusProperty;
+	return [
+		"## 人生愿景",
+		"",
+		"- ",
+		"",
+		"## 今年最重要的三件事",
+		"",
+		"1. ",
+		"2. ",
+		"3. ",
+		"",
+		"## 做事原则",
+		"",
+		"- ",
+		"",
+		"## 各领域的方向",
+		"",
+		"在每个领域页的属性里填「愿景」，这里会自动汇总。",
+		"",
+		"```base",
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("Area")`,
+		"views:",
+		"  - type: table",
+		"    name: 领域与愿景",
+		"    order:",
+		"      - file.name",
+		"      - 愿景",
+		"    sort:",
+		"      - property: file.name",
+		"        direction: ASC",
+		"```",
+		"",
+		"## 正在推进",
+		"",
+		"```base",
+		"filters:",
+		"  and:",
+		`    - note["${tp}"].contains("Project")`,
+		`    - '!note["${st}"].contains("Done")'`,
+		"views:",
+		"  - type: table",
+		"    name: 按领域",
+		"    order:",
+		"      - file.name",
+		"      - 计划结束",
+		"    sort:",
+		"      - property: 计划结束",
+		"        direction: ASC",
+		"    groupBy:",
+		"      property: 关联领域",
+		"      direction: ASC",
+		"```",
+		"",
+	].join("\n");
+}

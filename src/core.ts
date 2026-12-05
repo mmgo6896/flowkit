@@ -1,0 +1,1361 @@
+import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
+import { moment, Moment, MomentInput } from "./moment";
+import type FlowKitPlugin from "./main";
+import { KIND_LABEL, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
+import { PROJECT_TYPE_TEMPLATES, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
+import {
+	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
+} from "./utils";
+
+export type Period = "day" | "week" | "month" | "quarter" | "year";
+export const PERIOD_LABEL: Record<Period, string> = { day: "日笔记", week: "周笔记", month: "月笔记", quarter: "季笔记", year: "年笔记" };
+
+/* ================= paths ================= */
+
+export function objectTemplatePath(p: FlowKitPlugin, kind: ObjectKind): string {
+	return normalizePath(`${p.settings.templateFolder}/${KIND_LABEL[kind]}模板.md`);
+}
+export function periodicTemplatePath(p: FlowKitPlugin, period: Period): string {
+	return normalizePath(`${p.settings.templateFolder}/${PERIOD_LABEL[period]}模板.md`);
+}
+/** status values are stored as a one-item list, matching `propertyFormat: list` vaults */
+export function statusValue(v: string): string[] {
+	return [v];
+}
+
+/* ================= vault setup ================= */
+
+export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): Promise<number> {
+	const s = p.settings;
+	const folders = new Set<string>([
+		s.dirs.home, s.dirs.area, s.dirs.inbox, s.dirs.tool, `${s.dirs.tool}/附件`,
+		s.templateFolder, s.capture.dailyFolder,
+	]);
+	folders.add(s.dirs.project);
+	folders.add(s.dirs.note);
+	folders.add(s.dirs.info);
+	for (const g of s.routing.groups) {
+		if (!g.enabled || !s.routing.enabled) continue;
+		folders.add(g.defaultFolder);
+		Object.values(g.routes).forEach((f) => folders.add(f));
+	}
+	for (const f of folders) if (f) await ensureFolder(p.app, f);
+
+	let written = 0;
+	const put = async (path: string, content: string) => {
+		const exists = p.app.vault.getAbstractFileByPath(path);
+		if (exists && !overwriteTemplates) return;
+		await writeFile(p.app, path, content, true);
+		written++;
+	};
+	for (const k of VISIBLE_KINDS) await put(objectTemplatePath(p, k), defaultObjectTemplate(s, k));
+	for (const per of Object.keys(PERIOD_LABEL) as Period[]) await put(periodicTemplatePath(p, per), defaultPeriodicTemplate(s, per));
+	await put(tradeReviewTemplatePath(p), defaultTradeReviewTemplate(p));
+	const top = topDesignPath(p);
+	if (!p.app.vault.getAbstractFileByPath(top)) {
+		await writeFile(p.app, top, topDesignContent(areaNames(p)));
+		written++;
+	}
+	const bases: Record<string, string> = homeBases(s);
+	for (const [name, content] of Object.entries(bases)) {
+		const path = normalizePath(`${s.dirs.home}/${name}`);
+		if (!p.app.vault.getAbstractFileByPath(path)) {
+			await writeFile(p.app, path, content);
+			written++;
+		}
+	}
+	return written;
+}
+
+/* ================= templates ================= */
+
+export function renderTemplate(tpl: string, vars: Record<string, string>): string {
+	return tpl
+		.replace(/\{\{date:([^}]+)\}\}/g, (_, f) => moment().format(f))
+		.replace(/\{\{time:([^}]+)\}\}/g, (_, f) => moment().format(f))
+		.replace(/\{\{(\w+)\}\}/g, (all, k) => (k in vars ? vars[k] : all));
+}
+
+async function readTemplate(p: FlowKitPlugin, path: string, fallback: () => string): Promise<string> {
+	const f = p.app.vault.getAbstractFileByPath(path);
+	if (f instanceof TFile) return p.app.vault.read(f);
+	return fallback();
+}
+
+/* ================= routing ================= */
+
+
+export function groupFor(p: FlowKitPlugin, kind: string | null): RouteGroup | undefined {
+	if (!kind || !p.settings.routing.enabled || !p.settings.features.routing) return undefined;
+	return p.settings.routing.groups.find((g) => g.enabled && g.kind === kind);
+}
+
+export function folderFor(p: FlowKitPlugin, kind: ObjectKind, value: string | undefined): string {
+	if (kind === "Area") return p.settings.dirs.area;
+	const g = groupFor(p, kind);
+	if (!g) {
+		// no active routing rule for this kind: use the kind's home folder, never the inbox
+		const d = p.settings.dirs;
+		return { Task: d.task, Project: d.project, Note: d.note, Info: d.info }[kind] || d.inbox;
+	}
+	if (value && g.routes[value] != null) return g.routes[value];
+	return g.defaultFolder;
+}
+
+export class Router {
+	private moving = new Set<string>();
+	constructor(private p: FlowKitPlugin) {}
+
+	async handle(file: TFile): Promise<void> {
+		const p = this.p;
+		if (file.extension !== "md" || isExcluded(p.settings, file.path)) return;
+		if (this.moving.has(file.path)) return;
+		const kind = fileKind(p.app, p.settings, file);
+		if (!kind) return;
+		const front = fm(p.app, file);
+		const st = p.settings.statusProperty;
+
+		// done stamp — works even when folder routing is off
+		if (p.settings.routing.stampDoneTime && (kind === "Project" || kind === "Task" || kind === "Info") && st in front) {
+			const status = asArray(front[st])[0];
+			const doneAt = front["完成时间"];
+			if (status === "Done" && !doneAt) {
+				await p.app.fileManager.processFrontMatter(file, (f) => (f["完成时间"] = moment().format("YYYY-MM-DD HH:mm")));
+			} else if (status && status !== "Done" && doneAt && "完成时间" in front) {
+				await p.app.fileManager.processFrontMatter(file, (f) => (f["完成时间"] = null));
+			}
+		}
+
+		const g = groupFor(p, kind);
+		if (!g) return; // routing off, or no rule for this kind
+		let value = asArray(front[g.propertyName])[0];
+		if (!value && g.defaultValueOnClear && g.propertyName in front) {
+			value = g.defaultValueOnClear;
+			await p.app.fileManager.processFrontMatter(file, (f) => (f[g.propertyName] = [value]));
+		}
+
+		const target = value && g.routes[value] != null ? g.routes[value] : g.defaultFolder;
+		if (!target || parentPath(file.path) === target) return;
+		// only move objects that live in this group's managed folders, the inbox, or the vault root
+		const managed = new Set([g.defaultFolder, ...Object.values(g.routes), p.settings.dirs.inbox, ""]);
+		if (!managed.has(parentPath(file.path))) return;
+
+		await ensureFolder(p.app, target);
+		const dest = await uniquePath(p.app, target, file.basename, file.extension);
+		this.moving.add(dest);
+		try {
+			await p.app.fileManager.renameFile(file, dest);
+		} finally {
+			window.setTimeout(() => this.moving.delete(dest), 1500);
+		}
+	}
+
+	async routeAll(): Promise<number> {
+		let n = 0;
+		for (const f of this.p.app.vault.getMarkdownFiles()) {
+			const before = f.path;
+			await this.handle(f);
+			if (f.path !== before) n++;
+		}
+		return n;
+	}
+}
+
+/* ================= objects ================= */
+
+export interface CreateOptions {
+	kind: ObjectKind;
+	title: string;
+	status?: string;
+	relation?: TFile | null;
+	planEnd?: string;
+	source?: string;
+	open?: boolean;
+}
+
+export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<TFile> {
+	const s = p.settings;
+	let title = sanitizeFileName(o.title) || "未命名";
+	if (s.title.includeTimestamp && o.kind !== "Area") title = `${moment().format(s.title.dateFormat)} - ${title}`;
+	if (o.kind === "Info" && o.source) title = `${sanitizeFileName(o.source)} · ${title}`;
+	const tpl = await readTemplate(p, objectTemplatePath(p, o.kind), () => defaultObjectTemplate(s, o.kind));
+	const content = renderTemplate(tpl, {
+		title: o.title,
+		date: moment().format("YYYY-MM-DD"),
+		time: moment().format("HH:mm"),
+	});
+	const routeValue = o.kind === "Note" ? undefined : o.status;
+	let folder = folderFor(p, o.kind, routeValue);
+	await ensureFolder(p.app, folder);
+	const path = await uniquePath(p.app, folder, title);
+	if (o.kind === "Info" && o.source) await ensureSource(p, o.source);
+	const file = await p.app.vault.create(path, content);
+	await p.app.fileManager.processFrontMatter(file, (f) => {
+		if (o.kind !== "Note" && o.kind !== "Area") {
+			if (groupFor(p, o.kind)?.propertyName === s.statusProperty) {
+				if (o.status) f[s.statusProperty] = statusValue(o.status);
+			} else if (o.kind === "Info") {
+				delete f[s.statusProperty]; // status is switched off for Info
+			} else if (o.status) f[s.statusProperty] = statusValue(o.status);
+		}
+		if (o.planEnd) f["计划结束"] = o.planEnd;
+		if (o.kind === "Info" && o.source) f["来源"] = [`[[${sanitizeFileName(o.source)}]]`];
+		if (o.relation) {
+			const rk = fileKind(p.app, s, o.relation);
+			const field = relationField(o.kind, rk);
+			if (field) f[field] = [...asArray(f[field]), wikiLink(o.relation)];
+		}
+	});
+	if (o.kind === "Area") await addAreaToTopDesign(p, file.basename);
+	if (o.open !== false) await p.app.workspace.getLeaf("tab").openFile(file);
+	return file;
+}
+
+export function relationField(kind: ObjectKind | null, target: ObjectKind | null): string | null {
+	if (!target) return null;
+	if (kind === "Info") return "关联";
+	if (target === "Area") return "关联领域";
+	if (target === "Project") return "关联项目";
+	if (target === "Task") return "关联任务";
+	if (target === "Note") return "关联笔记";
+	if (target === "Info") return "关联信息";
+	return null;
+}
+
+export function filesOfKind(p: FlowKitPlugin, kinds: ObjectKind[], openOnly = false): TFile[] {
+	return p.app.vault
+		.getMarkdownFiles()
+		.filter((f) => !isExcluded(p.settings, f.path))
+		.filter((f) => {
+			const k = fileKind(p.app, p.settings, f);
+			if (!k || !kinds.includes(k)) return false;
+			return !openOnly || statusOf(p.app, p.settings, f) !== "Done";
+		})
+		.sort((a, b) => b.stat.mtime - a.stat.mtime);
+}
+
+export async function completeObject(p: FlowKitPlugin, file: TFile | null): Promise<void> {
+	if (!file) return void new Notice("没有打开的文件");
+	const kind = fileKind(p.app, p.settings, file);
+	if (!kind || kind === "Note" || kind === "Area") return void new Notice("当前页面不是任务、项目或信息");
+	const cur = statusOf(p.app, p.settings, file);
+	await p.app.fileManager.processFrontMatter(file, (f) => {
+		f[p.settings.statusProperty] = statusValue(cur === "Done" ? "Doing" : "Done");
+	});
+	new Notice(cur === "Done" ? `已重新打开：${file.basename}` : `✓ 已完成：${file.basename}`);
+}
+
+export async function setStatus(p: FlowKitPlugin, file: TFile, status: string): Promise<void> {
+	await p.app.fileManager.processFrontMatter(file, (f) => (f[p.settings.statusProperty] = statusValue(status)));
+}
+
+export async function addRelation(p: FlowKitPlugin, file: TFile, target: TFile): Promise<void> {
+	const kind = fileKind(p.app, p.settings, file);
+	const tk = fileKind(p.app, p.settings, target);
+	const field = relationField(kind, tk) ?? "关联";
+	const link = wikiLink(target);
+	await p.app.fileManager.processFrontMatter(file, (f) => {
+		const cur = asArray(f[field]);
+		if (!cur.includes(link)) f[field] = [...cur, link];
+	});
+	new Notice(`已关联 ${target.basename} → ${field}`);
+}
+
+/* ================= insert blocks ================= */
+
+export function insertAtCursor(p: FlowKitPlugin, text: string): boolean {
+	const editor = p.app.workspace.activeEditor?.editor;
+	if (!editor) {
+		new Notice("请先在编辑模式下打开一个笔记");
+		return false;
+	}
+	editor.replaceSelection(text);
+	return true;
+}
+
+export function insertRelatedBase(p: FlowKitPlugin, kind: "Task" | "Project" | "Note" | "Info") {
+	const file = p.app.workspace.getActiveFile();
+	const k = file ? fileKind(p.app, p.settings, file) : null;
+	const field = kind === "Info" ? "关联" : k === "Area" ? "关联领域" : "关联项目";
+	insertAtCursor(p, "\n" + relatedBase(p.settings, kind, `关联${KIND_LABEL[kind]}`, field).join("\n"));
+}
+
+export function insertProjectType(p: FlowKitPlugin) {
+	new ChoiceModal(p.app, "选择项目类型", Object.keys(PROJECT_TYPE_TEMPLATES), async (type) => {
+		const file = p.app.workspace.getActiveFile();
+		if (file) await p.app.fileManager.processFrontMatter(file, (f) => (f["项目类型"] = type));
+		insertAtCursor(p, PROJECT_TYPE_TEMPLATES[type].join("\n") + "\n");
+	}).open();
+}
+
+/* ================= periodic notes ================= */
+
+export function periodicPath(p: FlowKitPlugin, period: Period, date: Moment = moment()): string {
+	const s = p.settings;
+	const pattern = {
+		day: s.capture.dailyPattern,
+		week: s.periodic.weekPattern,
+		month: s.periodic.monthPattern,
+		quarter: s.periodic.quarterPattern,
+		year: s.periodic.yearPattern,
+	}[period];
+	return normalizePath(`${s.capture.dailyFolder}/${date.format(pattern)}.md`);
+}
+
+export async function ensurePeriodic(p: FlowKitPlugin, period: Period, date: Moment = moment()): Promise<TFile> {
+	const path = periodicPath(p, period, date);
+	const existing = p.app.vault.getAbstractFileByPath(path);
+	if (existing instanceof TFile) return existing;
+	const tpl = await readTemplate(p, periodicTemplatePath(p, period), () => defaultPeriodicTemplate(p.settings, period));
+	const content = renderTemplate(tpl, { title: date.format("YYYY-MM-DD"), date: date.format("YYYY-MM-DD"), time: moment().format("HH:mm") });
+	return writeFile(p.app, path, content);
+}
+
+export async function openPeriodic(p: FlowKitPlugin, period: Period) {
+	const f = await ensurePeriodic(p, period);
+	await p.app.workspace.getLeaf(false).openFile(f);
+}
+
+/* ================= modals ================= */
+
+export class ChoiceModal extends FuzzySuggestModal<string> {
+	constructor(app: App, placeholder: string, private items: string[], private onPick: (v: string) => void) {
+		super(app);
+		this.setPlaceholder(placeholder);
+	}
+	getItems() {
+		return this.items;
+	}
+	getItemText(i: string) {
+		return i;
+	}
+	onChooseItem(i: string) {
+		this.onPick(i);
+	}
+}
+
+export class FilePickerModal extends FuzzySuggestModal<TFile> {
+	constructor(private p: FlowKitPlugin, private files: TFile[], placeholder: string, private onPick: (f: TFile) => void, private label?: (f: TFile) => string) {
+		super(p.app);
+		this.setPlaceholder(placeholder);
+	}
+	getItems() {
+		return this.files;
+	}
+	getItemText(f: TFile) {
+		if (this.label) return this.label(f);
+		const k = fileKind(this.p.app, this.p.settings, f);
+		return `${k ? `[${KIND_LABEL[k]}] ` : ""}${f.basename}`;
+	}
+	onChooseItem(f: TFile) {
+		this.onPick(f);
+	}
+}
+
+export function pickRelation(p: FlowKitPlugin, kinds: ObjectKind[] | "recent") {
+	const file = p.app.workspace.getActiveFile();
+	if (!file) return void new Notice("没有打开的文件");
+	let files: TFile[];
+	if (kinds === "recent") {
+		files = p.app.workspace
+			.getLastOpenFiles()
+			.map((x) => p.app.vault.getAbstractFileByPath(x))
+			.filter((x): x is TFile => x instanceof TFile && x.extension === "md" && x.path !== file.path);
+	} else files = filesOfKind(p, kinds).filter((f) => f.path !== file.path);
+	new FilePickerModal(p, files, "选择要关联的对象…", (t) => addRelation(p, file, t)).open();
+}
+
+export class CreateObjectModal extends Modal {
+	private kind: ObjectKind;
+	private title = "";
+	private status = "Doing";
+	private relation: TFile | null = null;
+	private planEnd = "";
+	private source = "";
+
+	constructor(private p: FlowKitPlugin, kind: ObjectKind, initialTitle = "") {
+		super(p.app);
+		this.kind = kind;
+		this.title = initialTitle;
+		if (kind === "Info") this.status = "Todo";
+	}
+
+	onOpen() {
+		this.modalEl.addClass("fk-modal");
+		this.render();
+	}
+
+	private render() {
+		const { contentEl } = this;
+		contentEl.empty();
+		const head = contentEl.createDiv("fk-modal-head");
+		head.createDiv({ cls: "fk-modal-title", text: `新建${KIND_LABEL[this.kind]}` });
+		const seg = head.createDiv("fk-seg");
+		for (const k of VISIBLE_KINDS) {
+			const b = seg.createEl("button", { text: KIND_LABEL[k], cls: k === this.kind ? "is-active" : "" });
+			b.onclick = () => {
+				this.kind = k;
+				this.status = k === "Info" ? "Todo" : "Doing";
+				this.render();
+			};
+		}
+
+		const input = contentEl.createEl("input", { cls: "fk-big-input", type: "text", placeholder: "标题…" });
+		input.value = this.title;
+		input.oninput = () => (this.title = input.value);
+		input.onkeydown = (e) => {
+			if (e.key === "Enter" && !e.isComposing) {
+				e.preventDefault();
+				void this.submit();
+			}
+		};
+		window.setTimeout(() => input.focus(), 10);
+
+		const showStatus = this.kind === "Task" || this.kind === "Project" || (this.kind === "Info" && !!groupFor(this.p, "Info"));
+		if (showStatus) {
+			const row = contentEl.createDiv("fk-chip-row");
+			row.createSpan({ cls: "fk-label", text: "状态" });
+			const opts = this.kind === "Info" ? [["Todo", "未读"], ["Doing", "在读"], ["Done", "已读"]] : [["Doing", "进行中"], ["Todo", "待处理"], ["Done", "已完成"]];
+			for (const [v, l] of opts) {
+				const c = row.createEl("button", { cls: `fk-chip ${this.status === v ? "is-active" : ""}`, text: l });
+				c.onclick = () => {
+					this.status = v;
+					this.render();
+				};
+			}
+		}
+		if (this.kind !== "Area") {
+			new Setting(contentEl)
+				.setName(this.kind === "Project" ? "所属领域" : "关联")
+				.setDesc(this.relation ? this.relation.basename : this.kind === "Project" ? (this.warnedNoArea ? "⚠️ 还没选领域。选一个，或者再点一次「创建」跳过" : "建议选一个，方便在领域页和报表里看到") : "可选：领域 / 项目")
+				.addButton((b) =>
+					b.setButtonText(this.relation ? "更换" : "选择").onClick(() => {
+						const kinds: ObjectKind[] = this.kind === "Project" ? ["Area"] : ["Project", "Area"];
+						new FilePickerModal(this.p, filesOfKind(this.p, kinds, true), "选择关联对象", (f) => {
+							this.relation = f;
+							this.render();
+						}).open();
+					}),
+				);
+		}
+		if (this.kind === "Info") {
+			new Setting(contentEl)
+				.setName("来源")
+				.setDesc(this.source || "可选：谁写的 / 从哪来，比如 Mistery")
+				.addButton((b) =>
+					b.setButtonText(this.source ? "更换" : "选择").onClick(() =>
+						new SourcePicker(this.p, (name) => {
+							this.source = name;
+							this.render();
+						}).open(),
+					),
+				);
+		}
+		if (this.kind === "Task" || this.kind === "Project") {
+			new Setting(contentEl).setName("计划结束").addText((t) => {
+				t.inputEl.type = "date";
+				t.setValue(this.planEnd).onChange((v) => (this.planEnd = v));
+			});
+		}
+		const foot = contentEl.createDiv("fk-modal-foot");
+		const folder = folderFor(this.p, this.kind, this.kind === "Note" ? undefined : this.status);
+		foot.createSpan({ cls: "fk-muted", text: `→ ${folder || "/"}` });
+		const btn = foot.createEl("button", { cls: "mod-cta", text: "创建" });
+		btn.onclick = () => void this.submit();
+	}
+
+	private warnedNoArea = false;
+
+	private async submit() {
+		if (!this.title.trim()) {
+			new Notice("请输入标题");
+			return;
+		}
+		if (this.kind === "Project" && !this.relation && !this.warnedNoArea) {
+			this.warnedNoArea = true;
+			this.render();
+			return;
+		}
+		this.close();
+		await createObject(this.p, {
+			kind: this.kind,
+			title: this.title,
+			status: this.status,
+			relation: this.relation,
+			planEnd: this.planEnd || undefined,
+			source: this.source || undefined,
+		});
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+export class ConfirmModal extends Modal {
+	constructor(app: App, private titleText: string, private message: string, private onOk: () => void, private danger = false) {
+		super(app);
+	}
+	onOpen() {
+		this.modalEl.addClass("fk-modal");
+		this.contentEl.createDiv({ cls: "fk-modal-title", text: this.titleText });
+		this.contentEl.createEl("p", { text: this.message, cls: "fk-muted" });
+		const foot = this.contentEl.createDiv("fk-modal-foot");
+		foot.createEl("button", { text: "取消" }).onclick = () => this.close();
+		const ok = foot.createEl("button", { text: "确认", cls: this.danger ? "mod-warning" : "mod-cta" });
+		ok.onclick = () => {
+			this.close();
+			this.onOk();
+		};
+	}
+}
+
+/* ================= area health ================= */
+
+export interface AreaStat {
+	file: TFile;
+	projects: number;
+	openProjects: number;
+	tasks: number;
+	openTasks: number;
+	notes: number;
+	infos: number;
+	lastActivity: number;
+}
+
+export function areaStats(p: FlowKitPlugin): AreaStat[] {
+	const areas = filesOfKind(p, ["Area"]);
+	const map = new Map<string, AreaStat>();
+	for (const a of areas)
+		map.set(a.path, { file: a, projects: 0, openProjects: 0, tasks: 0, openTasks: 0, notes: 0, infos: 0, lastActivity: a.stat.mtime });
+	const projectArea = new Map<string, string[]>();
+	const all = p.app.vault.getMarkdownFiles().filter((f) => !isExcluded(p.settings, f.path));
+	const resolve = (f: TFile, v: unknown) => {
+		const out: string[] = [];
+		for (const raw of asArray(v)) {
+			const inner = raw.replace(/^\[\[|\]\]$/g, "").split("|")[0];
+			const d = p.app.metadataCache.getFirstLinkpathDest(inner, f.path);
+			if (d) out.push(d.path);
+		}
+		return out;
+	};
+	for (const f of all) {
+		if (fileKind(p.app, p.settings, f) === "Project") projectArea.set(f.path, resolve(f, fm(p.app, f)["关联领域"]));
+	}
+	for (const f of all) {
+		const k = fileKind(p.app, p.settings, f);
+		if (!k || k === "Area") continue;
+		const front = fm(p.app, f);
+		let areasOf = resolve(f, front["关联领域"]).concat(resolve(f, front["关联"]));
+		if (k === "Task") for (const pr of resolve(f, front["关联项目"])) areasOf = areasOf.concat(projectArea.get(pr) ?? []);
+		const done = statusOf(p.app, p.settings, f) === "Done";
+		for (const ap of new Set(areasOf)) {
+			const st = map.get(ap);
+			if (!st) continue;
+			if (k === "Project") (st.projects++, done || st.openProjects++);
+			else if (k === "Task") (st.tasks++, done || st.openTasks++);
+			else if (k === "Note") st.notes++;
+			else if (k === "Info") st.infos++;
+			st.lastActivity = Math.max(st.lastActivity, f.stat.mtime);
+		}
+	}
+	return [...map.values()];
+}
+
+export class AreaHealthModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	onOpen() {
+		this.modalEl.addClass("fk-modal", "fk-modal-wide");
+		const { contentEl } = this;
+		contentEl.createDiv({ cls: "fk-modal-title", text: "领域体检" });
+		const stats = areaStats(this.p).sort((a, b) => a.lastActivity - b.lastActivity);
+		if (!stats.length) {
+			contentEl.createEl("p", { cls: "fk-muted", text: "还没有领域。用「创建领域」建立第一个吧。" });
+			return;
+		}
+		const dormant = this.p.settings.report.dormantDays;
+		const list = contentEl.createDiv("fk-health-list");
+		for (const s of stats) {
+			const days = Math.floor((Date.now() - s.lastActivity) / 86400000);
+			const issues: string[] = [];
+			if (days >= dormant) issues.push(`${days} 天没有动静`);
+			if (!s.openProjects && !s.openTasks) issues.push("没有进行中的项目或任务");
+			if (s.openTasks > 15) issues.push("未完成任务偏多");
+			const row = list.createDiv(`fk-health-row ${issues.length ? "is-warn" : "is-ok"}`);
+			row.createDiv({ cls: "fk-health-dot" });
+			const main = row.createDiv("fk-health-main");
+			const name = main.createEl("a", { text: s.file.basename, cls: "fk-link" });
+			name.onclick = () => {
+				this.close();
+				void this.p.app.workspace.getLeaf("tab").openFile(s.file);
+			};
+			main.createDiv({ cls: "fk-muted", text: `项目 ${s.openProjects}/${s.projects} · 任务 ${s.openTasks}/${s.tasks} · 笔记 ${s.notes} · 资料 ${s.infos}` });
+			row.createDiv({ cls: "fk-health-issue", text: issues.length ? issues.join("；") : "健康" });
+		}
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+/* ================= trade review ================= */
+
+export function tradeReviewTemplatePath(p: FlowKitPlugin): string {
+	return normalizePath(`${p.settings.templateFolder}/交易复盘模板.md`);
+}
+
+export function defaultTradeReviewTemplate(p: FlowKitPlugin): string {
+	return [
+		"---",
+		`${p.settings.typeProperty}:`,
+		"  - Note",
+		"复盘类型: 交易",
+		'日期: "{{date}}"',
+		"盈亏:",
+		"仓位:",
+		"情绪:",
+		"犯错:",
+		"关联领域:",
+		"---",
+		"",
+		"### 盘前计划",
+		"",
+		"- 大盘判断：",
+		"- 关注标的：",
+		"- 计划与止损：",
+		"",
+		"### 盘中记录",
+		"",
+		"- ",
+		"",
+		"### 盘后总结",
+		"",
+		"- 做对了什么：",
+		"- 做错了什么：",
+		"- 明天要注意：",
+		"",
+	].join("\n");
+}
+
+export function tradeReviewBase(p: FlowKitPlugin): string {
+	return [
+		"filters:",
+		"  and:",
+		'    - note["复盘类型"] == "交易"',
+		"views:",
+		"  - type: table",
+		"    name: 交易复盘",
+		"    order:",
+		"      - file.name",
+		"      - 日期",
+		"      - 盈亏",
+		"      - 仓位",
+		"      - 情绪",
+		"      - 犯错",
+		"    sort:",
+		"      - property: 日期",
+		"        direction: DESC",
+		"",
+	].join("\n");
+}
+
+export async function openTradeReview(p: FlowKitPlugin, date: Moment = moment()): Promise<void> {
+	const path = normalizePath(`${p.settings.capture.dailyFolder}/${date.format("YYYYMMDD")} - 交易复盘.md`);
+	let file = p.app.vault.getAbstractFileByPath(path);
+	if (!(file instanceof TFile)) {
+		const tpl = await readTemplate(p, tradeReviewTemplatePath(p), () => defaultTradeReviewTemplate(p));
+		file = await writeFile(p.app, path, renderTemplate(tpl, { title: date.format("YYYY-MM-DD"), date: date.format("YYYY-MM-DD"), time: moment().format("HH:mm") }));
+	}
+	await p.app.workspace.getLeaf(false).openFile(file as TFile);
+}
+
+/* ================= cleanup of factory samples ================= */
+
+export interface CleanupPlan {
+	files: TFile[];
+	folders: TFolder[];
+	dropRoutes: string[];
+}
+
+const SAMPLE_FILE = /^(什么是 .+\.md|全部 .+\.base|全部笔记\.base|README\.md)$/;
+
+export function planCleanup(p: FlowKitPlugin): CleanupPlan {
+	const s = p.settings;
+	const roots = new Set<string>();
+	for (const g of s.routing.groups) {
+		roots.add(g.defaultFolder);
+		Object.values(g.routes).forEach((f) => roots.add(f));
+	}
+	const inRoots = (path: string) => [...roots].some((r) => r && (path === r || path.startsWith(r + "/")));
+	const files = p.app.vault.getFiles().filter((f) => {
+		if (!inRoots(f.path) || f.path.startsWith(s.dirs.home + "/")) return false;
+		if (!SAMPLE_FILE.test(f.name)) return false;
+		// README only when it is the FLO.W sample one at the top of a routed folder
+		if (f.name === "README.md") return roots.has(parentPath(f.path));
+		return true;
+	});
+	const doomed = new Set(files.map((f) => f.path));
+
+	// note-type folders the user no longer routes to, when nothing of their own is inside
+	const noteGroup = s.routing.groups.find((g) => g.kind === "Note");
+	const keep = new Set(["Idea", "Log", "Ref"]);
+	const folders: TFolder[] = [];
+	const dropRoutes: string[] = [];
+	if (noteGroup) {
+		const base = noteGroup.defaultFolder;
+		const parent = p.app.vault.getAbstractFileByPath(base);
+		if (parent instanceof TFolder) {
+			for (const child of parent.children) {
+				if (!(child instanceof TFolder) || keep.has(child.name)) continue;
+				const own = allFiles(child).filter((f) => !doomed.has(f.path));
+				if (own.length) continue; // user has real notes there — leave it alone
+				folders.push(child);
+				if (noteGroup.routes[child.name] != null) dropRoutes.push(child.name);
+			}
+		}
+		for (const [value, folder] of Object.entries(noteGroup.routes)) {
+			if (keep.has(value) || dropRoutes.includes(value)) continue;
+			if (!p.app.vault.getAbstractFileByPath(folder)) dropRoutes.push(value);
+		}
+	}
+	const inDoomedFolder = (f: TFile) => folders.some((d) => f.path.startsWith(d.path + "/"));
+	return { files: files.filter((f) => !inDoomedFolder(f)), folders, dropRoutes };
+}
+
+function allFiles(folder: TFolder): TFile[] {
+	const out: TFile[] = [];
+	for (const c of folder.children) {
+		if (c instanceof TFile) out.push(c);
+		else if (c instanceof TFolder) out.push(...allFiles(c));
+	}
+	return out;
+}
+
+export class CleanupModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	onOpen() {
+		this.modalEl.addClass("fk-modal", "fk-modal-wide");
+		const { contentEl } = this;
+		const plan = planCleanup(this.p);
+		contentEl.createDiv({ cls: "fk-modal-title", text: "清理出厂示例" });
+		const total = plan.files.length + plan.folders.length;
+		if (!total && !plan.dropRoutes.length) {
+			contentEl.createEl("p", { cls: "fk-muted", text: "没有需要清理的示例文件，已经很干净了 ✨" });
+			return;
+		}
+		contentEl.createEl("p", { cls: "fk-muted", text: "以下内容会移到回收站（可以恢复）。你自己写的笔记不会被动到：含有你自己文件的文件夹会自动跳过。" });
+		const list = contentEl.createDiv("fk-cleanup-list");
+		for (const f of plan.folders) list.createDiv({ cls: "fk-cleanup-row", text: `📁 ${f.path}/（整个文件夹）` });
+		for (const f of plan.files) list.createDiv({ cls: "fk-cleanup-row", text: `📄 ${f.path}` });
+		if (plan.dropRoutes.length)
+			contentEl.createEl("p", { cls: "fk-small fk-muted", text: `同时从「笔记类型」路由里移除：${plan.dropRoutes.join("、")}，避免文件夹被重新创建。` });
+		const foot = contentEl.createDiv("fk-modal-foot");
+		foot.createSpan({ cls: "fk-muted", text: `共 ${total} 项` });
+		foot.createEl("button", { text: "取消" }).onclick = () => this.close();
+		const ok = foot.createEl("button", { text: "移到回收站", cls: "mod-warning" });
+		ok.onclick = async () => {
+			ok.disabled = true;
+			let n = 0;
+			for (const f of [...plan.files, ...plan.folders]) {
+				try {
+					await this.p.app.fileManager.trashFile(f);
+					n++;
+				} catch (e) {
+					console.error("FlowKit cleanup", f.path, e);
+				}
+			}
+			const g = this.p.settings.routing.groups.find((x) => x.kind === "Note");
+			if (g) for (const v of plan.dropRoutes) delete g.routes[v];
+			await this.p.saveSettings();
+			new Notice(`已清理 ${n} 项`);
+			this.close();
+		};
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+/* ================= flatten notes (one folder, by time) ================= */
+
+export interface FlattenPlan {
+	toNotes: TFile[];
+	toInfo: TFile[];
+	trash: TFile[];
+	stripType: TFile[];
+	folders: TFolder[];
+}
+
+export function planFlatten(p: FlowKitPlugin): FlattenPlan {
+	const root = p.settings.dirs.note;
+	const plan: FlattenPlan = { toNotes: [], toInfo: [], trash: [], stripType: [], folders: [] };
+	const top = p.app.vault.getAbstractFileByPath(root);
+	if (!(top instanceof TFolder)) return plan;
+	const walk = (f: TFolder) => {
+		for (const c of f.children) {
+			if (c instanceof TFolder) {
+				plan.folders.push(c);
+				walk(c);
+				continue;
+			}
+			if (!(c instanceof TFile)) continue;
+			const nested = c.parent?.path !== root;
+			if (SAMPLE_FILE.test(c.name)) {
+				plan.trash.push(c);
+				continue;
+			}
+			if (c.extension !== "md") {
+				if (nested) plan.toNotes.push(c);
+				continue;
+			}
+			const front = fm(p.app, c);
+			const legacy = asArray(front["笔记类型"]);
+			if (fileKind(p.app, p.settings, c) === "Note" && legacy.includes("Ref")) plan.toInfo.push(c);
+			else if (nested) plan.toNotes.push(c);
+			else if ("笔记类型" in front) plan.stripType.push(c);
+		}
+	};
+	walk(top);
+	plan.folders.reverse(); // deepest first
+	return plan;
+}
+
+export class FlattenModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	onOpen() {
+		this.modalEl.addClass("fk-modal", "fk-modal-wide");
+		const { contentEl } = this;
+		const plan = planFlatten(this.p);
+		const s = this.p.settings;
+		contentEl.createDiv({ cls: "fk-modal-title", text: "整理笔记：全部按时间放进一个文件夹" });
+		const ul = contentEl.createEl("ul", { cls: "fk-small" });
+		ul.createEl("li", { text: `${plan.toNotes.length} 篇笔记从子文件夹移到「${s.dirs.note}/」` });
+		ul.createEl("li", { text: `${plan.toInfo.length} 篇 Ref 笔记转为「信息」，移到「${s.dirs.info}/」，关联领域保留` });
+		ul.createEl("li", { text: `去掉所有笔记的「笔记类型」属性；${plan.trash.length} 个示例文件移到回收站` });
+		ul.createEl("li", { text: `日笔记、交易复盘、周月笔记以后直接建在「${s.dirs.note}/」` });
+		ul.createEl("li", { text: `重写「${s.dirs.home}/笔记总览.base」：全部 / 想法 / 日记 / 交易复盘 四个视图` });
+		ul.createEl("li", { text: `删除清空后的子文件夹（还有别的文件的不删）` });
+		contentEl.createEl("p", { cls: "fk-muted fk-small", text: "文件移动时 Obsidian 会自动更新所有链接。建议先确认库已备份或是测试库。" });
+		const foot = contentEl.createDiv("fk-modal-foot");
+		foot.createEl("button", { text: "取消" }).onclick = () => this.close();
+		const ok = foot.createEl("button", { text: "开始整理", cls: "mod-cta" });
+		ok.onclick = async () => {
+			ok.disabled = true;
+			ok.setText("整理中…");
+			const done = await flattenNotes(this.p, plan);
+			new Notice(`整理完成：移动 ${done.moved} 篇，转为信息 ${done.info} 篇`);
+			this.close();
+		};
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+export async function flattenNotes(p: FlowKitPlugin, plan: FlattenPlan) {
+	const s = p.settings;
+	const root = s.dirs.note;
+	// 1. settings first so the router does not fight the moves
+	s.routing.groups = s.routing.groups.filter((g) => g.kind !== "Note");
+	s.capture.dailyFolder = root;
+	await p.saveSettings();
+
+	const strip = async (f: TFile) => p.app.fileManager.processFrontMatter(f, (x) => delete x["笔记类型"]);
+	let moved = 0, info = 0;
+	for (const f of plan.toInfo) {
+		try {
+			await p.app.fileManager.processFrontMatter(f, (x) => {
+				x[s.typeProperty] = ["Info"];
+				const rel = [...asArray(x["关联"]), ...asArray(x["关联领域"])];
+				if (rel.length) x["关联"] = [...new Set(rel)];
+				delete x["关联领域"];
+				delete x["笔记类型"];
+			});
+			await ensureFolder(p.app, s.dirs.info);
+			await p.app.fileManager.renameFile(f, await uniquePath(p.app, s.dirs.info, f.basename));
+			info++;
+		} catch (e) {
+			console.error("FlowKit flatten → info", f.path, e);
+		}
+	}
+	for (const f of plan.toNotes) {
+		try {
+			if (f.extension === "md") await strip(f);
+			await p.app.fileManager.renameFile(f, await uniquePath(p.app, root, f.basename, f.extension));
+			moved++;
+		} catch (e) {
+			console.error("FlowKit flatten", f.path, e);
+		}
+	}
+	for (const f of plan.stripType) await strip(f).catch(() => undefined);
+	for (const f of plan.trash) await p.app.fileManager.trashFile(f).catch(() => undefined);
+	for (const d of plan.folders) {
+		const cur = p.app.vault.getAbstractFileByPath(d.path);
+		if (cur instanceof TFolder && cur.children.length === 0) await p.app.fileManager.trashFile(cur).catch(() => undefined);
+	}
+	await writeFile(p.app, normalizePath(`${s.dirs.home}/笔记总览.base`), notesOverviewBase(s), true);
+	return { moved, info };
+}
+
+/* ================= simplify: flat projects & info, routing off ================= */
+
+const STATUS_DIRS = ["待处理", "已完成"];
+
+export function planSimplify(p: FlowKitPlugin) {
+	const s = p.settings;
+	const moves: { file: TFile; to: string }[] = [];
+	const trash: TFile[] = [];
+	const folders: TFolder[] = [];
+	for (const root of [s.dirs.project, s.dirs.info, s.dirs.task]) {
+		for (const sub of STATUS_DIRS) {
+			const f = p.app.vault.getAbstractFileByPath(normalizePath(`${root}/${sub}`));
+			if (!(f instanceof TFolder)) continue;
+			folders.push(f);
+			for (const c of allFiles(f)) {
+				if (SAMPLE_FILE.test(c.name)) trash.push(c);
+				else if (root !== s.dirs.task) moves.push({ file: c, to: root });
+			}
+		}
+		const top = p.app.vault.getAbstractFileByPath(root);
+		if (top instanceof TFolder)
+			for (const c of top.children) if (c instanceof TFile && /^全部 .+\.base$/.test(c.name)) trash.push(c);
+	}
+	const taskBase = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/任务总览.base`));
+	if (taskBase instanceof TFile) trash.push(taskBase);
+	return { moves, trash, folders };
+}
+
+export class SimplifyModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	onOpen() {
+		this.modalEl.addClass("fk-modal", "fk-modal-wide");
+		const { contentEl } = this;
+		const s = this.p.settings;
+		const plan = planSimplify(this.p);
+		contentEl.createDiv({ cls: "fk-modal-title", text: "简化文件夹结构" });
+		const ul = contentEl.createEl("ul", { cls: "fk-small" });
+		const proj = plan.moves.filter((m) => m.to === s.dirs.project).length;
+		const info = plan.moves.length - proj;
+		ul.createEl("li", { text: `${proj} 个项目从「待处理 / 已完成」移回「${s.dirs.project}/」平铺；${info} 条信息移回「${s.dirs.info}/」` });
+		ul.createEl("li", { text: "关闭自动路由：以后改 Status 不再挪文件；「完成时间」照常自动记录" });
+		ul.createEl("li", { text: `删除「${s.dirs.home}/任务总览.base」和各文件夹里重复的「全部 XX.base」（${plan.trash.length} 个）` });
+		ul.createEl("li", { text: `重写「${s.dirs.home}/项目总览.base」：进行中 / 按领域分组 / 已完成 / 全部` });
+		ul.createEl("li", { text: "删除清空后的「待处理」「已完成」文件夹" });
+		contentEl.createEl("p", { cls: "fk-muted fk-small", text: "文件移动时 Obsidian 会自动更新链接；删除的文件进回收站。" });
+		const foot = contentEl.createDiv("fk-modal-foot");
+		foot.createEl("button", { text: "取消" }).onclick = () => this.close();
+		const ok = foot.createEl("button", { text: "开始", cls: "mod-cta" });
+		ok.onclick = async () => {
+			ok.disabled = true;
+			ok.setText("处理中…");
+			s.routing.enabled = false;
+			await this.p.saveSettings();
+			let n = 0;
+			for (const m of plan.moves) {
+				try {
+					await this.p.app.fileManager.renameFile(m.file, await uniquePath(this.p.app, m.to, m.file.basename, m.file.extension));
+					n++;
+				} catch (e) {
+					console.error("FlowKit simplify", m.file.path, e);
+				}
+			}
+			for (const f of plan.trash) await this.p.app.fileManager.trashFile(f).catch(() => undefined);
+			for (const d of plan.folders) {
+				const cur = this.p.app.vault.getAbstractFileByPath(d.path);
+				if (cur instanceof TFolder && allFiles(cur).length === 0) await this.p.app.fileManager.trashFile(cur).catch(() => undefined);
+			}
+			const tdir = this.p.app.vault.getAbstractFileByPath(s.dirs.task);
+			if (tdir instanceof TFolder && allFiles(tdir).length === 0) await this.p.app.fileManager.trashFile(tdir).catch(() => undefined);
+			await writeFile(this.p.app, normalizePath(`${s.dirs.home}/项目总览.base`), projectsOverviewBase(s), true);
+			new Notice(`完成：移动 ${n} 个文件，自动路由已关闭`);
+			this.close();
+		};
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+/* ================= one-off tidy: interview material, duplicate area, empty bases ================= */
+
+interface TidyItem {
+	target: TFile | TFolder;
+	why: string;
+}
+
+async function isBlankArea(p: FlowKitPlugin, folder: TFolder): Promise<boolean> {
+	const files = allFiles(folder);
+	if (files.length !== 1 || files[0].extension !== "md") return false;
+	return isBlankFile(p, files[0]);
+}
+
+/** only frontmatter, headings, callouts, empty bullets / numbers and base blocks — nothing the user wrote */
+export async function isBlankFile(p: FlowKitPlugin, file: TFile): Promise<boolean> {
+	const body = (await p.app.vault.cachedRead(file))
+		.replace(/^---[\s\S]*?\n---\s*\n?/, "")
+		.replace(/```[\s\S]*?```/g, "")
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => l && !/^#{1,6}\s/.test(l) && !l.startsWith(">") && !/^(\d+\.|[-*+])\s*(\[.\]\s*)?$/.test(l) && !/^[-*+]\s*[^：:\s]{1,10}[：:]\s*$/.test(l))
+		.join("");
+	return body.length === 0;
+}
+
+export function planAreaFlatten(p: FlowKitPlugin): TFile[] {
+	const root = p.app.vault.getAbstractFileByPath(normalizePath(p.settings.dirs.area));
+	if (!(root instanceof TFolder)) return [];
+	const out: TFile[] = [];
+	for (const c of root.children) {
+		if (!(c instanceof TFolder) || c.children.length !== 1) continue;
+		const only = c.children[0];
+		if (only instanceof TFile && only.extension === "md" && only.basename === c.name && !p.app.vault.getAbstractFileByPath(`${root.path}/${only.name}`)) out.push(only);
+	}
+	return out;
+}
+
+export async function planTidy(p: FlowKitPlugin): Promise<{ items: TidyItem[]; kept: string[] }> {
+	const s = p.settings;
+	const items: TidyItem[] = [];
+	const kept: string[] = [];
+	const get = (path: string) => p.app.vault.getAbstractFileByPath(normalizePath(path));
+	for (const [path, why] of [
+		[`${s.dirs.info}/面试准备`, "面试资料，留在 Notion"],
+		[`${s.dirs.tool}/附件/notion`, "面试题附件，留在 Notion"],
+	] as const) {
+		const f = get(path);
+		if (f instanceof TFolder) items.push({ target: f, why: `${why}（${allFiles(f).length} 个文件）` });
+	}
+	for (const f of p.app.vault.getMarkdownFiles())
+		if (/^Notion 迁移报告/.test(f.basename)) items.push({ target: f, why: "迁移报告，看过即可删" });
+
+	// leftovers of the original FLO.W plugin
+	const ai = get(`${s.dirs.tool}/插件/AI`);
+	if (ai instanceof TFolder) items.push({ target: ai, why: "原版给 AI 助手的旧规则说明，已经和现在的结构不符" });
+	const core = get(`${s.dirs.tool}/插件/FLO.W Core`);
+	if (core instanceof TFolder) {
+		const enabled: Set<string> | undefined = (p.app as any).plugins?.enabledPlugins;
+		if (s.templateFolder === core.path || s.templateFolder.startsWith(core.path + "/"))
+			kept.push(`${core.path}（FlowKit 当前正在用它里面的模板，先在设置 → 基础里把模板文件夹改成 工具/FlowKit/模板）`);
+		else if (enabled?.has("flow-core")) kept.push(`${core.path}（原版插件还开着，关掉后再清理）`);
+		else items.push({ target: core, why: "原版插件的模板和配置，FlowKit 不用" });
+	}
+	const plugDir = get(`${s.dirs.tool}/插件`);
+	const willEmpty = plugDir instanceof TFolder && plugDir.children.every((c) => items.some((i) => i.target === c));
+	if (plugDir instanceof TFolder && willEmpty) items.push({ target: plugDir, why: "清空后的空文件夹" });
+	const taskTpl = get(`${s.templateFolder}/对象默认模板/任务.md`);
+	if (taskTpl instanceof TFile) items.push({ target: taskTpl, why: "已经不用任务" });
+
+	// duplicate area: 投资 next to 投资交易
+	const dup = get(`${s.dirs.area}/投资`);
+	if (dup instanceof TFolder && get(`${s.dirs.area}/投资交易`)) {
+		if (await isBlankArea(p, dup)) items.push({ target: dup, why: "和「投资交易」重复，里面没写内容" });
+		else kept.push(`${dup.path}（里面有你写的内容，没删；需要的话手动合并到「投资交易」）`);
+	}
+	const dupFile = get(`${s.dirs.area}/投资.md`);
+	if (dupFile instanceof TFile && get(`${s.dirs.area}/投资交易`)) kept.push(`${dupFile.path}（请手动确认后删除）`);
+
+	// test notes: short or "测试" names with nothing written inside
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path) || f.path.startsWith(s.dirs.area + "/")) continue;
+		const short = /^\d{8}\s*-\s*\S{1,3}$/.test(f.basename);
+		if ((short || /测试|test/i.test(f.basename)) && (await isBlankFile(p, f))) items.push({ target: f, why: "测试时建的，里面没内容" });
+	}
+
+	// inbox leftovers
+	const inbox = get(s.dirs.inbox);
+	if (inbox instanceof TFolder) {
+		for (const c of inbox.children) {
+			if (!(c instanceof TFile)) continue;
+			if (c.extension === "base" && /^未命名( \d+)?$/.test(c.basename) && c.stat.size < 600) items.push({ target: c, why: "空的 Base" });
+			else if (c.extension === "md" && /信息测试/.test(c.basename) && !items.some((i) => i.target === c)) items.push({ target: c, why: "测试时建的" });
+		}
+	}
+	return { items, kept };
+}
+
+export class TidyModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	async onOpen() {
+		this.modalEl.addClass("fk-modal", "fk-modal-wide");
+		const { contentEl } = this;
+		contentEl.createDiv({ cls: "fk-modal-title", text: "清理杂项" });
+		const { items, kept } = await planTidy(this.p);
+		const doomed = new Set(items.map((i) => i.target.path));
+		const areas = planAreaFlatten(this.p).filter((f) => !doomed.has(f.parent?.path ?? ""));
+		const infoPlan = planInfoFlatten(this.p);
+		infoPlan.moves = infoPlan.moves.filter((m) => ![...doomed].some((d) => m.file.path === d || m.file.path.startsWith(d + "/")));
+		const infoWork = infoPlan.moves.length + infoPlan.relink.length + infoPlan.sources.length > 0;
+		const needSimplify = [`${this.p.settings.dirs.project}/待处理`, `${this.p.settings.dirs.project}/已完成`].some((x) => this.p.app.vault.getAbstractFileByPath(x));
+		if (!items.length && !needSimplify && !areas.length && !infoWork) {
+			contentEl.createEl("p", { cls: "fk-muted", text: "没有需要清理的东西了 ✨" });
+			for (const k of kept) contentEl.createEl("p", { cls: "fk-small fk-muted", text: `保留：${k}` });
+			return;
+		}
+		contentEl.createEl("p", { cls: "fk-muted fk-small", text: "以下内容会移到回收站（可以恢复）：" });
+		const list = contentEl.createDiv("fk-cleanup-list");
+		for (const it of items) list.createDiv({ cls: "fk-cleanup-row", text: `${it.target instanceof TFolder ? "📁" : "📄"} ${it.target.path}  —  ${it.why}` });
+		for (const k of kept) contentEl.createEl("p", { cls: "fk-small fk-muted", text: `保留：${k}` });
+		if (infoWork)
+			contentEl.createEl("p", { cls: "fk-small", text: `信息平铺：${infoPlan.moves.length} 条从子文件夹移到「${this.p.settings.dirs.info}/」，有来源的文件名前加上来源；建好来源页：${infoPlan.sources.join("、") || "无"}；信息总览加上「按来源分组」` });
+		if (areas.length) contentEl.createEl("p", { cls: "fk-small", text: `领域去掉一层文件夹：${areas.map((a) => a.basename).join("、")} 移到「${this.p.settings.dirs.area}/」下（链接不受影响）` });
+		if (needSimplify) contentEl.createEl("p", { cls: "fk-small", text: "清理完会接着打开「简化文件夹结构」，把项目的「待处理 / 已完成」也收拾掉。" });
+		const foot = contentEl.createDiv("fk-modal-foot");
+		foot.createSpan({ cls: "fk-muted", text: `共 ${items.length} 项` });
+		foot.createEl("button", { text: "取消" }).onclick = () => this.close();
+		const ok = foot.createEl("button", { text: items.length || areas.length || infoWork ? "开始清理" : "下一步", cls: "mod-warning" });
+		ok.onclick = async () => {
+			ok.disabled = true;
+			ok.setText("处理中…");
+			let n = 0;
+			for (const it of items) {
+				try {
+					await this.p.app.fileManager.trashFile(it.target);
+					n++;
+				} catch (e) {
+					console.error("FlowKit tidy", it.target.path, e);
+				}
+			}
+			for (const a of areas) {
+				try {
+					const folderPath = a.parent?.path;
+					await this.p.app.fileManager.renameFile(a, normalizePath(`${this.p.settings.dirs.area}/${a.name}`));
+					const old = folderPath ? this.p.app.vault.getAbstractFileByPath(folderPath) : null;
+					if (old instanceof TFolder && old.children.length === 0) await this.p.app.fileManager.trashFile(old);
+					n++;
+				} catch (e) {
+					console.error("FlowKit area flatten", a.path, e);
+				}
+			}
+			if (infoWork) {
+				n += await runInfoFlatten(this.p, infoPlan);
+				await writeFile(this.p.app, normalizePath(`${this.p.settings.dirs.home}/信息总览.base`), infoOverviewBase(this.p.settings), true);
+			}
+			if (n) new Notice(`已处理 ${n} 项`);
+			this.close();
+			if (needSimplify) new SimplifyModal(this.p).open();
+		};
+	}
+	onClose() {
+		this.contentEl.empty();
+	}
+}
+
+/* ================= move templates into one flat folder ================= */
+
+const NEW_TEMPLATE_DIR = "工具/模板";
+const OLD_TEMPLATE_NAMES: Record<string, string | null> = {
+	"对象默认模板/笔记.md": "笔记模板.md",
+	"对象默认模板/项目.md": "项目模板.md",
+	"对象默认模板/信息.md": "信息模板.md",
+	"对象默认模板/任务.md": null, // tasks are gone
+	"领域/领域本体.md": "领域模板.md",
+	"周期笔记模板/日笔记模板.md": "日笔记模板.md",
+	"周期笔记模板/周笔记模板.md": "周笔记模板.md",
+	"周期笔记模板/月笔记模板.md": "月笔记模板.md",
+	"周期笔记模板/季笔记模板.md": "季笔记模板.md",
+	"周期笔记模板/年笔记模板.md": "年笔记模板.md",
+	"周期笔记模板/交易复盘模板.md": "交易复盘模板.md",
+};
+
+/** one-time: 工具/FlowKit/模板/对象默认模板/笔记.md … → 工具/模板/笔记模板.md …  Returns files moved. */
+export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	const oldRoot = s.templateFolder;
+	if (oldRoot === NEW_TEMPLATE_DIR) return 0;
+	const root = p.app.vault.getAbstractFileByPath(normalizePath(oldRoot));
+	if (!(root instanceof TFolder)) {
+		s.templateFolder = NEW_TEMPLATE_DIR;
+		await p.saveSettings();
+		return 0;
+	}
+	await ensureFolder(p.app, NEW_TEMPLATE_DIR);
+	let n = 0;
+	for (const [rel, name] of Object.entries(OLD_TEMPLATE_NAMES)) {
+		const f = p.app.vault.getAbstractFileByPath(normalizePath(`${oldRoot}/${rel}`));
+		if (!(f instanceof TFile)) continue;
+		try {
+			if (!name) await p.app.fileManager.trashFile(f);
+			else if (!p.app.vault.getAbstractFileByPath(`${NEW_TEMPLATE_DIR}/${name}`)) {
+				await p.app.fileManager.renameFile(f, `${NEW_TEMPLATE_DIR}/${name}`);
+				n++;
+			}
+		} catch (e) {
+			console.error("FlowKit template move", f.path, e);
+		}
+	}
+	// any other template the user added: keep it, flat, with its own name
+	for (const f of allFiles(root)) {
+		try {
+			await p.app.fileManager.renameFile(f, await uniquePath(p.app, NEW_TEMPLATE_DIR, f.basename, f.extension));
+			n++;
+		} catch (e) {
+			console.error("FlowKit template move", f.path, e);
+		}
+	}
+	s.templateFolder = NEW_TEMPLATE_DIR;
+	await p.saveSettings();
+	// remove the emptied folders (…/模板 and its parent like 工具/FlowKit if empty)
+	const sweep = async (path: string) => {
+		const d = p.app.vault.getAbstractFileByPath(path);
+		if (d instanceof TFolder && allFiles(d).length === 0) await p.app.fileManager.trashFile(d).catch(() => undefined);
+	};
+	await sweep(normalizePath(oldRoot));
+	const parent = parentPath(normalizePath(oldRoot));
+	if (parent && parent !== s.dirs.tool) await sweep(parent);
+	return n;
+}
+
+/* ================= one-time upgrade of generated home bases ================= */
+
+/** rewrite 笔记总览 if it is our older generated version; drop the separate 交易复盘.base. Returns a message or "". */
+export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
+	const s = p.settings;
+	const msgs: string[] = [];
+	const notes = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/笔记总览.base`));
+	if (notes instanceof TFile) {
+		const t = await p.app.vault.read(notes);
+		if (t.includes("name: 交易复盘") && !t.includes("- 盈亏")) {
+			await p.app.vault.modify(notes, notesOverviewBase(s));
+			msgs.push("笔记总览的「交易复盘」视图加上了盈亏 / 仓位 / 情绪 / 犯错");
+		}
+	}
+	const trade = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/交易复盘.base`));
+	if (trade instanceof TFile) {
+		const t = await p.app.vault.read(trade);
+		if (t.includes('note["复盘类型"] == "交易"') && (t.match(/- type:/g) ?? []).length === 1) {
+			await p.app.fileManager.trashFile(trade);
+			msgs.push("删掉了重复的「交易复盘」表");
+		}
+	}
+	const areas = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/领域总览.base`));
+	if (areas instanceof TFile) {
+		const t = await p.app.vault.read(areas);
+		if (/"Area"/.test(t) && (t.match(/- type:/g) ?? []).length <= 3) {
+			await p.app.fileManager.trashFile(areas);
+			msgs.push("删掉了用不上的「领域总览」");
+		}
+	}
+	// 顶层设计: back to one hand-written page with a section per area
+	const topF = p.app.vault.getAbstractFileByPath(topDesignPath(p));
+	if (topF instanceof TFile) {
+		const t = await p.app.vault.read(topF);
+		if (t.includes("name: 领域与愿景")) {
+			let next: string;
+			if (t.trim() === legacyTopDesignContent(s).trim()) next = topDesignContent(areaNames(p));
+			else {
+				// keep whatever was written, drop the two generated sections, add the area headings
+				next = t
+					.replace(/## 各领域的方向[\s\S]*?```base[\s\S]*?```\s*/, "")
+					.replace(/## 正在推进[\s\S]*?```base[\s\S]*?```\s*/, "")
+					.replace(/\s*$/, "\n");
+				for (const n of areaNames(p)) if (!new RegExp(`^##\\s+${n}\\s*$`, "m").test(next)) next += `\n## ${n}\n\n- \n`;
+			}
+			await p.app.vault.modify(topF, next);
+			msgs.push("顶层设计改成按领域手写的页面");
+		}
+	}
+	// empty 愿景 property is no longer used
+	for (const f of filesOfKind(p, ["Area"])) {
+		const front = fm(p.app, f);
+		if ("愿景" in front && (front["愿景"] == null || front["愿景"] === "")) await p.app.fileManager.processFrontMatter(f, (x) => delete x["愿景"]);
+	}
+
+	// area pages: drop the untouched "长期标准" prompt
+	let cleaned = 0;
+	for (const f of filesOfKind(p, ["Area"])) {
+		const t = await p.app.vault.read(f);
+		if (STANDARD_CALLOUT.test(t)) {
+			await p.app.vault.modify(f, t.replace(STANDARD_CALLOUT, "\n").replace(/\n{3,}/g, "\n\n"));
+			cleaned++;
+		}
+	}
+	const areaTpl = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Area"));
+	if (areaTpl instanceof TFile) {
+		const t = await p.app.vault.read(areaTpl);
+		if (STANDARD_CALLOUT.test(t)) await p.app.vault.modify(areaTpl, t.replace(STANDARD_CALLOUT, "\n"));
+	}
+	if (cleaned) msgs.push(`${cleaned} 个领域页去掉了「长期标准」提示`);
+
+	// area pages: the info table becomes "grouped by source"
+	let areasDone = 0;
+	for (const f of filesOfKind(p, ["Area"])) {
+		const t = await p.app.vault.read(f);
+		if (t.includes("name: 按来源")) continue;
+		if (!/```base[\s\S]*?"Info"[\s\S]*?```/.test(t)) {
+			// page made from a template without an info table: add one at the end
+			await p.app.vault.modify(f, `${t.replace(/\s*$/, "")}\n\n### 领域资料\n\n${areaInfoBase(s).join("\n")}\n`);
+			areasDone++;
+			continue;
+		}
+		const next = t.replace(/```base\n(?:(?!```)[\s\S])*?"Info"(?:(?!```)[\s\S])*?```/, areaInfoBase(s).join("\n"));
+		if (next !== t) {
+			await p.app.vault.modify(f, next);
+			areasDone++;
+		}
+	}
+	const tpl = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Area"));
+	if (tpl instanceof TFile) {
+		const t = await p.app.vault.read(tpl);
+		if (/"Info"/.test(t) && !t.includes("name: 按来源")) {
+			await p.app.vault.modify(tpl, t.replace(/```base\n(?:(?!```)[\s\S])*?"Info"(?:(?!```)[\s\S])*?```/, areaInfoBase(s).join("\n")));
+		}
+	}
+	if (areasDone) msgs.push(`${areasDone} 个领域页的「领域资料」改成按来源分组`);
+	return msgs.join("；");
+}
+
+export function areaNames(p: FlowKitPlugin): string[] {
+	return filesOfKind(p, ["Area"]).map((f) => f.basename).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+}
+
+/** add a "## 领域名" section to 顶层设计 when a new area appears */
+export async function addAreaToTopDesign(p: FlowKitPlugin, name: string) {
+	const f = p.app.vault.getAbstractFileByPath(topDesignPath(p));
+	if (!(f instanceof TFile)) return;
+	await p.app.vault.process(f, (t) => (new RegExp(`^##\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m").test(t) ? t : `${t.replace(/\s*$/, "")}\n\n## ${name}\n\n- \n`));
+}
+
+export function topDesignPath(p: FlowKitPlugin): string {
+	return normalizePath(`${p.settings.dirs.home}/顶层设计.md`);
+}
+
+export async function openTopDesign(p: FlowKitPlugin) {
+	const path = topDesignPath(p);
+	let f = p.app.vault.getAbstractFileByPath(path);
+	if (!(f instanceof TFile)) f = await writeFile(p.app, path, topDesignContent(areaNames(p)));
+	await p.app.workspace.getLeaf(false).openFile(f as TFile);
+}
+
+/** the old "长期标准" placeholder callout — removed only while it still holds the untouched prompt */
+const STANDARD_CALLOUT = /\n?> \[!abstract\][^\n]*(?:长期标准|这个领域关心什么)[^\n]*\n> 一句话写下你希望在这里长期维持的(?:状态|标准)。[ \t]*\n?/;
+
+/** one-off: rename the area 投资交易 → 投资 (links follow via fileManager), plus its 顶层设计 heading */
+export async function renameInvestArea(p: FlowKitPlugin): Promise<string> {
+	if (p.settings.done?.includes("rename-invest")) return "";
+	const dir = p.settings.dirs.area;
+	const v = p.app.vault;
+	const from = v.getAbstractFileByPath(`${dir}/投资交易.md`);
+	const to = v.getAbstractFileByPath(`${dir}/投资.md`);
+	let msg = "";
+	if (from instanceof TFile && !to) {
+		await p.app.fileManager.renameFile(from, `${dir}/投资.md`);
+		msg = "领域「投资交易」已改名为「投资」，相关链接已同步";
+	}
+	const top = v.getAbstractFileByPath(topDesignPath(p));
+	if (top instanceof TFile) await v.process(top, (s) => s.replace(/^##[ \t]+投资交易[ \t]*$/m, "## 投资"));
+	if (from instanceof TFile && to) msg = "「投资」和「投资交易」两个领域页都在，没自动改名，请手动合并";
+	(p.settings.done ??= []).push("rename-invest");
+	await p.saveSettings();
+	return msg;
+}

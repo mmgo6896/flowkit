@@ -1,0 +1,75 @@
+import { Notice, Platform } from "obsidian";
+import type FlowKitPlugin from "./main";
+import { importThreads, parseSubstackChat } from "./chatimport";
+
+/**
+ * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
+ * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
+ * (every message is kept in 工具/附件/聊天记录, so nothing is lost).
+ */
+const PATTERN = /^substack-chat.*\.json$/i;
+
+export function defaultWatchDir(): string {
+	try {
+		const os = (window as any).require("os");
+		const path = (window as any).require("path");
+		return path.join(os.homedir(), "Downloads");
+	} catch {
+		return "";
+	}
+}
+
+export function startChatWatch(p: FlowKitPlugin) {
+	if (!Platform.isDesktopApp) return;
+	let fs: any;
+	let path: any;
+	try {
+		fs = (window as any).require("fs");
+		path = (window as any).require("path");
+	} catch {
+		return;
+	}
+	let busy = false;
+	const tick = async () => {
+		if (busy || p.settings.chatWatch === false) return;
+		const dir = p.settings.chatWatchDir || defaultWatchDir();
+		if (!dir) return;
+		let names: string[];
+		try {
+			names = fs.readdirSync(dir).filter((n: string) => PATTERN.test(n));
+		} catch {
+			return;
+		}
+		if (!names.length) return;
+		busy = true;
+		try {
+			for (const n of names) {
+				const full = path.join(dir, n);
+				let text: string;
+				try {
+					// still being written? wait for the next tick
+					const st = fs.statSync(full);
+					if (Date.now() - st.mtimeMs < 1500) continue;
+					text = fs.readFileSync(full, "utf8");
+				} catch {
+					continue;
+				}
+				const threads = parseSubstackChat(text, p.settings.chatTz ?? 480);
+				if (!threads.some((t) => t.messages.length)) continue;
+				const files = await importThreads(p, threads);
+				try {
+					fs.unlinkSync(full);
+				} catch {
+					/* leave it; it will be merged again harmlessly */
+				}
+				const count = threads.reduce((s, t) => s + t.messages.length, 0);
+				new Notice(`FlowKit：已自动导入聊天（共 ${count} 条）`, 6000);
+				if (files[0]) await p.app.workspace.getLeaf(false).openFile(files[0]);
+			}
+		} finally {
+			busy = false;
+		}
+	};
+	p.registerInterval(window.setInterval(() => void tick(), 4000));
+	void tick();
+}

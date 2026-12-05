@@ -1,0 +1,9 @@
+node_modules/
+dist/
+shots/
+harness/bundle*.js
+*.log
+harness/user.ts
+harness/user.html
+tools/
+NOTES.md
