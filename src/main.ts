@@ -1,3 +1,4 @@
+import { AreaFoldersModal } from "./areafolders";
 import { startChatWatch } from "./chatwatch";
 import { ChatImportModal } from "./chatimport";
 import { cleanCurrent } from "./clean";
@@ -81,6 +82,11 @@ export default class FlowKitPlugin extends Plugin {
 			// creates only what is missing (folders, templates, home bases); never overwrites
 			const rn = await renameInvestArea(this);
 			if (rn) new Notice(`FlowKit：${rn}`, 8000);
+			if (this.settings.layout !== "area-folders" && !this.settings.done?.includes("area-folders-prompt")) {
+				(this.settings.done ??= []).push("area-folders-prompt");
+				await this.saveSettings();
+				window.setTimeout(() => new AreaFoldersModal(this).open(), 1200);
+			}
 			const up = await upgradeHomeBases(this);
 			if (up) new Notice(`FlowKit：${up}`);
 			const n = await setupVault(this);
@@ -224,6 +230,7 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("area-health", "领域体检", () => new AreaHealthModal(this).open());
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
+		this.addCommand({ id: "area-folders", name: "资料归到领域文件夹（取消「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
 		this.addCommand({ id: "import-chat", name: "导入聊天记录（Substack JSON）", callback: () => new ChatImportModal(this).open() });
 		this.addCommand({ id: "clean-paste", name: "整理粘贴的聊天/评论（去点赞数、换日期、回复变引用）", editorCallback: (e, v) => v instanceof MarkdownView && cleanCurrent(this, e, v) });
 		this.registerEvent(

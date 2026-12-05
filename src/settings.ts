@@ -72,6 +72,8 @@ export interface FlowKitSettings {
 	/** auto-import substack-chat-*.json from the downloads folder (desktop) */
 	chatWatch?: boolean;
 	chatWatchDir?: string;
+	/** "area-folders": each area is a folder holding its page and its material */
+	layout?: "area-folders";
 	/** one-off jobs already run */
 	done?: string[];
 	health: HealthMetric[];

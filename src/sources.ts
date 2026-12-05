@@ -1,6 +1,7 @@
+import { areaOfSource, folderForMaterial } from "./areafolders";
 import { FuzzySuggestModal, TFile, TFolder, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile } from "./utils";
+import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensureFolder } from "./utils";
 
 /** a "source" = who/where information comes from (a person, a site, a book…) */
 export const SOURCE_KIND = "Source";
@@ -66,7 +67,9 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 	const clean = sanitizeFileName(name);
 	const existing = sourcePages(p).find((f) => f.basename === clean);
 	if (existing) return existing;
-	const path = normalizePath(`${p.settings.dirs.info}/${clean}.md`);
+	const dir = p.settings.layout === "area-folders" ? folderForMaterial(p, areaOfSource(p, clean)) : p.settings.dirs.info;
+	await ensureFolder(p.app, dir);
+	const path = normalizePath(`${dir}/${clean}.md`);
 	const at = p.app.vault.getAbstractFileByPath(path);
 	if (at instanceof TFile) {
 		// a page with that name exists but is not marked as a source: mark it

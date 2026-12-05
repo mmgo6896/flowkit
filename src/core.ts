@@ -1,3 +1,4 @@
+import { areaDir, areaOfSource, folderForMaterial } from "./areafolders";
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -34,7 +35,7 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): 
 	]);
 	folders.add(s.dirs.project);
 	folders.add(s.dirs.note);
-	folders.add(s.dirs.info);
+	if (s.layout !== "area-folders") folders.add(s.dirs.info);
 	for (const g of s.routing.groups) {
 		if (!g.enabled || !s.routing.enabled) continue;
 		folders.add(g.defaultFolder);
@@ -187,6 +188,13 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 	});
 	const routeValue = o.kind === "Note" ? undefined : o.status;
 	let folder = folderFor(p, o.kind, routeValue);
+	if (s.layout === "area-folders") {
+		if (o.kind === "Area") folder = areaDir(p, title);
+		else if (o.kind === "Info") {
+			const relArea = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename : null;
+			folder = folderForMaterial(p, relArea ?? (o.source ? areaOfSource(p, sanitizeFileName(o.source)) : null));
+		}
+	}
 	await ensureFolder(p.app, folder);
 	const path = await uniquePath(p.app, folder, title);
 	if (o.kind === "Info" && o.source) await ensureSource(p, o.source);
@@ -1011,6 +1019,7 @@ export async function isBlankFile(p: FlowKitPlugin, file: TFile): Promise<boolea
 }
 
 export function planAreaFlatten(p: FlowKitPlugin): TFile[] {
+	if (p.settings.layout === "area-folders") return [];
 	const root = p.app.vault.getAbstractFileByPath(normalizePath(p.settings.dirs.area));
 	if (!(root instanceof TFolder)) return [];
 	const out: TFile[] = [];

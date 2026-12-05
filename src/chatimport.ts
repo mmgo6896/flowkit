@@ -1,3 +1,5 @@
+import { areaOfSource, folderForMaterial } from "./areafolders";
+import { areaNames } from "./core";
 import { App, Modal, Notice, Setting, TFile } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -289,7 +291,10 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 			"---",
 		];
 		const doc = [...yaml, "", "### 摘要", "", "- ", "", "### 原文", "", body, "### 我的想法", "", "- ", ""].join("\n");
-		const folder = p.settings.dirs.info;
+		const folder =
+			p.settings.layout === "area-folders"
+				? folderForMaterial(p, rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author))
+				: p.settings.dirs.info;
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(`${author} · ${t.title || t.at.format("M月D日")}`).slice(0, 80);
 		const path = await uniquePath(p.app, folder, title);
