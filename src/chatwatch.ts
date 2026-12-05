@@ -1,6 +1,6 @@
 import { Notice, Platform } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { importThreads, parseSubstackChat } from "./chatimport";
+import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
 
 /**
  * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
@@ -62,8 +62,7 @@ export function startChatWatch(p: FlowKitPlugin) {
 				} catch {
 					/* leave it; it will be merged again harmlessly */
 				}
-				const count = threads.reduce((s, t) => s + t.messages.length, 0);
-				new Notice(`FlowKit：已自动导入聊天（共 ${count} 条）`, 6000);
+				new Notice(`FlowKit 已自动导入\n${importSummary(threads)}`, 10000);
 				if (files[0]) await p.app.workspace.getLeaf(false).openFile(files[0]);
 			}
 		} finally {

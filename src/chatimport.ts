@@ -30,6 +30,12 @@ export interface ChatThread {
 	at: Moment;
 	link: string;
 	messages: ChatMsg[];
+	/** ids of messages the author deleted (seen in the data, not shown) */
+	deleted: string[];
+	/** reply count Substack shows for the post (deleted ones included) */
+	reported: number | null;
+	/** how many messages this import added that were not in the vault yet */
+	added?: number;
 }
 
 /** pull every JSON object out of a pasted blob (one or several responses back to back) */
@@ -102,16 +108,23 @@ export function parseSubstackChat(text: string, tz = 480): ChatThread[] {
 				at: T(cp?.created_at ?? replies[replies.length - 1]?.comment?.created_at),
 				link: channel ? `https://substack.com/chat/group/${channel}/post/${postId}` : "",
 				messages: [],
+				deleted: [],
+				reported: null,
 			};
 			threads.set(postId, t);
 		} else {
 			if (!t.author && cp?.user?.name) t.author = cp.user.name;
 			if (!t.title && cp?.body) t.title = shortTitle(cp.body);
 		}
+		if (typeof cp?.comment_count === "number") t.reported = Math.max(t.reported ?? 0, cp.comment_count);
 		const authorId = cp?.user_id ?? cp?.user?.id;
 		for (const r of replies) {
 			const c = r?.comment;
-			if (!c?.id || c.status === "deleted" || t.messages.some((x) => x.id === c.id)) continue;
+			if (c?.id && c.status === "deleted") {
+				if (!t.deleted.includes(c.id)) t.deleted.push(c.id);
+				continue;
+			}
+			if (!c?.id || t.messages.some((x) => x.id === c.id)) continue;
 			const imgs = new Set<string>();
 			for (const a of [...(c.mediaAttachments ?? []), ...(c.media_uploads ?? []), ...(c.threadMediaUploads ?? [])]) {
 				if (a?.url && (a.type ?? "image") === "image") imgs.add(a.url);
@@ -210,19 +223,28 @@ async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
 	const v = p.app.vault;
 	const old = v.getAbstractFileByPath(path);
 	let saved: any[] = [];
+	let savedDeleted: string[] = [];
+	let savedReported: number | null = null;
 	if (old instanceof TFile) {
 		try {
-			saved = JSON.parse(await v.read(old)).messages ?? [];
+			const d = JSON.parse(await v.read(old));
+			saved = d.messages ?? [];
+			savedDeleted = d.deleted ?? [];
+			savedReported = d.reported ?? null;
 		} catch {
 			saved = [];
 		}
 	}
 	const byId = new Map<string, ChatMsg>();
 	for (const m of saved) byId.set(m.id, { ...m, at: moment(m.at).utcOffset(tz) });
+	const before = byId.size;
 	for (const m of t.messages) byId.set(m.id, m);
+	t.added = byId.size - before;
+	t.deleted = [...new Set([...savedDeleted, ...t.deleted])].filter((id) => !byId.has(id));
+	t.reported = Math.max(t.reported ?? 0, savedReported ?? 0) || null;
 	t.messages = [...byId.values()].sort((a, b) => a.at.valueOf() - b.at.valueOf());
 	const data = JSON.stringify(
-		{ postId: t.postId, author: t.author, title: t.title, link: t.link, messages: t.messages.map((m) => ({ ...m, at: m.at.toISOString() })) },
+		{ postId: t.postId, author: t.author, title: t.title, link: t.link, reported: t.reported, deleted: t.deleted, messages: t.messages.map((m) => ({ ...m, at: m.at.toISOString() })) },
 		null,
 		1,
 	);
@@ -243,6 +265,8 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 			await p.app.vault.process(existing, (doc) => replaceSection(doc, "原文", body) ?? `${doc.trimEnd()}\n\n### 原文\n\n${body}`);
 			await p.app.fileManager.processFrontMatter(existing, (f) => {
 				f["条数"] = t.messages.length;
+				f["已删除"] = t.deleted.length;
+				if (t.reported) f["帖子显示"] = t.reported;
 			});
 			files.push(existing);
 			continue;
@@ -259,6 +283,8 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 			...(t.link ? [`链接: "${t.link}"`] : []),
 			`帖子ID: "${t.postId}"`,
 			`条数: ${t.messages.length}`,
+			`已删除: ${t.deleted.length}`,
+			...(t.reported ? [`帖子显示: ${t.reported}`] : []),
 			`创建日期: "${moment().format("YYYY-MM-DD")}"`,
 			"---",
 		];
@@ -270,6 +296,21 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		files.push(await writeFile(p.app, path, doc));
 	}
 	return files;
+}
+
+/** "新增 12 条，共 334 条；另有 23 条作者删掉的；帖子显示 366，差 9 条" */
+export function importSummary(threads: ChatThread[]): string {
+	return threads
+		.map((t) => {
+			const parts = [`新增 ${t.added ?? t.messages.length} 条，共 ${t.messages.length} 条`];
+			if (t.deleted.length) parts.push(`另有 ${t.deleted.length} 条已被删除`);
+			if (t.reported) {
+				const gap = t.reported - t.messages.length - t.deleted.length;
+				parts.push(gap > 0 ? `帖子显示 ${t.reported}，还差 ${gap} 条` : `和帖子显示的 ${t.reported} 条对得上`);
+			}
+			return `${t.author || "聊天"}：${parts.join("；")}`;
+		})
+		.join("\n");
 }
 
 /* ---------- modal ---------- */
@@ -319,8 +360,7 @@ export class ChatImportModal extends Modal {
 						return;
 					}
 					const files = await importThreads(this.plugin, threads);
-					const n = threads.reduce((s, t) => s + t.messages.length, 0);
-					new Notice(`已导入 ${n} 条消息`);
+					new Notice(importSummary(threads), 10000);
 					this.close();
 					if (files[0]) await this.app.workspace.getLeaf(false).openFile(files[0]);
 				}),
