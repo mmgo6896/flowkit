@@ -9,7 +9,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -109,6 +109,13 @@ export default class FlowKitPlugin extends Plugin {
 			// creates only what is missing (folders, templates, home bases); never overwrites
 			const rn = await renameInvestArea(this);
 			if (rn) new Notice(`FlowKit：${rn}`, 8000);
+			// blank notes from Obsidian's own "new note" get FlowKit's properties
+			this.registerEvent(
+				this.app.vault.on("create", (f) => {
+					if (!(f instanceof TFile) || f.extension !== "md") return;
+					window.setTimeout(() => void templateBlankNote(this, f).catch(() => {}), 300);
+				}),
+			);
 			// one-time restructuring prompts, shown one after the other — only once all properties are read
 			await this.cacheReady();
 			const done = (this.settings.done ??= []);

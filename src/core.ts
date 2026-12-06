@@ -86,6 +86,37 @@ async function readTemplate(p: FlowKitPlugin, path: string, fallback: () => stri
 	return fallback();
 }
 
+/**
+ * A blank note made with Obsidian's own "new note" (Ctrl+N, the pencil above the file list, right-click
+ * → 新建笔记) gets the same properties as FlowKit's 新建笔记, depending on where it was made:
+ *   笔记/ or anywhere else   → 类型: 笔记, 关联领域 (empty)
+ *   投资/                    → 类型: 笔记, 关联领域: [[投资]]
+ *   投资/Mistery/            → 类型: 资料, 来源: [[Mistery]], 关联: [[投资]]
+ */
+export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<void> {
+	const s = p.settings;
+	if (file.extension !== "md" || isExcluded(s, file.path)) return;
+	const tool = normalizePath(s.dirs.tool);
+	if (file.path.startsWith(`${tool}/`)) return;
+	if ((await p.app.vault.read(file)).trim()) return; // made by a plugin / sync / template: leave it
+	const areas = areaNames(p);
+	const parts = file.path.split("/");
+	const area = parts.length > 1 && areas.includes(parts[0]) ? parts[0] : null;
+	const source = area && parts.length > 2 ? parts[1] : null;
+	const kind: ObjectKind = source ? "Info" : "Note";
+	const tpl = await readTemplate(p, objectTemplatePath(p, kind), () => defaultObjectTemplate(s, kind));
+	const content = renderTemplate(tpl, { title: file.basename, date: moment().format("YYYY-MM-DD"), time: moment().format("HH:mm") });
+	if ((await p.app.vault.read(file)).trim()) return;
+	await p.app.vault.modify(file, content);
+	if (!area) return;
+	await p.app.fileManager.processFrontMatter(file, (f) => {
+		if (source) {
+			f["来源"] = [`[[${source}]]`];
+			f["关联"] = [`[[${area}]]`];
+		} else f["关联领域"] = [`[[${area}]]`];
+	});
+}
+
 /* ================= routing ================= */
 
 
