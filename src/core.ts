@@ -1,6 +1,7 @@
 import { homeFile } from "./utils";
 import { areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafolders";
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
+import type { TAbstractFile } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
@@ -1443,6 +1444,57 @@ export function areaNames(p: FlowKitPlugin): string[] {
 }
 
 /** add a "## 领域名" section to 顶层设计 when a new area appears */
+/** which 顶层设计 section a file belongs to: its area folder, else its 关联 area, else 其他 */
+function topSectionFor(p: FlowKitPlugin, file: TAbstractFile): string {
+	const names = areaNames(p);
+	const top = file.path.split("/")[0];
+	if (names.includes(top) && file.path.includes("/")) return top;
+	if (file instanceof TFile && file.extension === "md") {
+		const front = fm(p.app, file);
+		for (const v of [...asArray(front["关联"]), ...asArray(front["关联领域"])]) {
+			const n = String(v).replace(/^\[\[|\]\]$/g, "").split("|")[0].split("/").pop()!.trim();
+			if (names.includes(n)) return n;
+		}
+	}
+	return "其他";
+}
+
+/** put a link (notes) or an embed (images / pdf) to this file under its area in 顶层设计 */
+export async function pinToTopDesign(p: FlowKitPlugin, file: TFile): Promise<void> {
+	let page = p.app.vault.getAbstractFileByPath(topDesignPath(p));
+	if (!(page instanceof TFile)) page = await writeFile(p.app, topDesignPath(p), topDesignContent(areaNames(p)));
+	if (!(page instanceof TFile) || page.path === file.path) return;
+	const section = topSectionFor(p, file);
+	const link = p.app.fileManager.generateMarkdownLink(file, page.path);
+	const line = file.extension === "md" ? `- ${link}` : link.startsWith("!") ? link : `!${link}`;
+	let dup = false;
+	await p.app.vault.process(page, (t) => {
+		const lines = t.split("\n");
+		let h = lines.findIndex((l) => new RegExp(`^##\\s+${section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`).test(l));
+		if (h < 0) {
+			while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+			lines.push("", `## ${section}`, "", "");
+			h = lines.length - 3;
+		}
+		let end = lines.findIndex((l, i) => i > h && /^#{1,2}\s/.test(l));
+		if (end < 0) end = lines.length;
+		const body = lines.slice(h + 1, end);
+		if (body.some((l) => l.includes(`[[${file.basename}`) || l.includes(file.name))) {
+			dup = true;
+			return t;
+		}
+		const blank = body.findIndex((l) => /^\s*-\s*$/.test(l));
+		if (blank >= 0) lines[h + 1 + blank] = line;
+		else {
+			let at = end;
+			while (at > h + 2 && !lines[at - 1].trim()) at--;
+			lines.splice(at, 0, line);
+		}
+		return lines.join("\n");
+	});
+	new Notice(dup ? `「${file.basename}」已经在顶层设计的「${section}」里了` : `已加入顶层设计 ·「${section}」`);
+}
+
 export async function addAreaToTopDesign(p: FlowKitPlugin, name: string) {
 	const f = p.app.vault.getAbstractFileByPath(topDesignPath(p));
 	if (!(f instanceof TFile)) return;

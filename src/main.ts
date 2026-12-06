@@ -8,7 +8,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -69,9 +69,10 @@ export default class FlowKitPlugin extends Plugin {
 
 		// file menu
 		this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
-			if (!(file instanceof TFile) || file.extension !== "md") return;
+			if (!(file instanceof TFile)) return;
+			menu.addItem((i) => i.setTitle("加入顶层设计").setIcon("pin").onClick(() => pinToTopDesign(this, file)));
+			if (file.extension !== "md") return;
 			menu.addItem((i) => i.setTitle("FlowKit：排期 / 提醒").setIcon("alarm-clock").onClick(() => new ScheduleModal(this, file).open()));
-			menu.addItem((i) => i.setTitle("FlowKit：标记完成 / 重新打开").setIcon("circle-check-big").onClick(() => completeObject(this, file)));
 		}));
 		this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor) => {
 			if (!this.settings.features.scratch || !editor.getSelection()) return;
@@ -247,6 +248,7 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("area-health", "领域体检", () => new AreaHealthModal(this).open());
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
+		this.addCommand({ id: "pin-top-design", name: "把当前笔记加入顶层设计", callback: () => { const f = this.app.workspace.getActiveFile(); if (f) void pinToTopDesign(this, f); else new Notice("先打开一篇笔记"); } });
 		this.addCommand({ id: "repair-layout", name: "收拾残留（模板副本、调试文件夹、Inbox）", callback: () => new RepairModal(this).open() });
 		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
