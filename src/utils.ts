@@ -22,7 +22,11 @@ export function uid(prefix = "id"): string {
 }
 
 export function sanitizeFileName(name: string): string {
-	return name.replace(/[\\/:*?"<>|#^[\]]/g, " ").replace(/\s+/g, " ").trim();
+	return name
+		.replace(/(\d)\s*[/:]\s*(\d)/g, (_m, a, b) => `${a}-${b}`) // 12/3 → 12-3, 18:00 → 18-00
+		.replace(/[\\/:*?"<>|#^[\]]/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 export function parentPath(path: string): string {

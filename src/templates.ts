@@ -45,6 +45,9 @@ export function areaInfoBase(settings: FlowKitSettings): string[] {
 }
 
 /** the one table on an area page: what lives in its folder plus anything that points at it, listed once */
+/** source pages (投资/Mistery/Mistery.md) are folders, not content: leave them out of the area table */
+export const SKIP_SOURCE_PAGES = `    - '!file.folder.endsWith("/" + file.basename)'`;
+
 export function areaBase(settings: FlowKitSettings): string[] {
 	return [
 		"```base",
@@ -52,6 +55,7 @@ export function areaBase(settings: FlowKitSettings): string[] {
 		"  and:",
 		"    - file.path != this.file.path",
 		`    - '!file.inFolder("${settings.dirs.tool}")'`,
+		SKIP_SOURCE_PAGES,
 		"    - or:",
 		"        - file.inFolder(this.file.folder)",
 		"        - note[\"关联\"].contains(this.file.asLink())",

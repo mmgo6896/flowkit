@@ -5,7 +5,7 @@ import type { TAbstractFile } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
-import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, isSourceByPlace, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -181,6 +181,45 @@ export async function leanMaterial(p: FlowKitPlugin): Promise<number> {
 		n++;
 	}
 	(s.done ??= []).push("lean-material");
+	await p.saveSettings();
+	return n;
+}
+
+/**
+ * "12 3早盘" / "11 30 午盘" / "11 29，18 00" (the dot or colon got lost) → "12-03 早盘" / "11-30 午盘" /
+ * "11-29 18-00". Only collected material whose 日期 matches (or, without 日期, a 盘 / time name).
+ */
+export function datedName(base: string, date?: string): string | null {
+	const m = base.match(/^(\d{1,2})[ .\-](\d{1,2})(?!\d)\s*[，,、]?\s*(.*)$/);
+	if (!m) return null;
+	const mo = Number(m[1]);
+	const d = Number(m[2]);
+	if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+	const rest = m[3].replace(/(\d{1,2})[ .](\d{2})(?!\d)/g, "$1-$2").trim();
+	const dm = String(date ?? "").match(/^\d{4}-(\d{2})-(\d{2})/);
+	const sameDay = !!dm && Number(dm[1]) === mo && Number(dm[2]) === d;
+	if (!sameDay && rest && !/^(\d{1,2}-\d{2}|[早午晚收]?盘|复盘)/.test(rest)) return null;
+	const out = `${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}${rest ? ` ${rest}` : ""}`;
+	return out === base ? null : out;
+}
+
+export async function tidyDateNames(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("date-names")) return 0;
+	const areas = new Set(areaNames(p));
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const parts = f.path.split("/");
+		if (isExcluded(s, f.path) || parts.length < 2 || !areas.has(parts[0])) continue;
+		const front = fm(p.app, f);
+		const next = datedName(f.basename, typeof front["日期"] === "string" ? front["日期"] : undefined);
+		if (!next) continue;
+		const path = normalizePath(`${f.parent?.path ?? parentPath(f.path)}/${next}.md`);
+		if (p.app.vault.getAbstractFileByPath(path)) continue;
+		await p.app.fileManager.renameFile(f, path);
+		n++;
+	}
+	(s.done ??= []).push("date-names");
 	await p.saveSettings();
 	return n;
 }
@@ -1418,7 +1457,9 @@ export async function dropOverview(p: FlowKitPlugin): Promise<string> {
 export function mergeAreaTables(t: string, block: string): string {
 	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) {
 		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
-		return t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, "");
+		let out = t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, "");
+		if (!out.includes(SKIP_SOURCE_PAGES.trim())) out = out.replace(/^(    - '!file\.inFolder\("[^"]*"\)'\n)(    - or:\n        - file\.inFolder\(this\.file\.folder\))/m, `$1${SKIP_SOURCE_PAGES}\n$2`);
+		return out;
 	}
 	const GEN = /(?:^###[^\n]*\n+)?```base\n(?:(?!```)[\s\S])*?this\.file(?:(?!```)[\s\S])*?```[ \t]*\n?/gm;
 	let first = true;

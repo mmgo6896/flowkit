@@ -1,7 +1,7 @@
 import { isRemote, mapLimit, saveImage } from "./localimages";
 import { kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
-import { areaNames } from "./core";
+import { areaNames, datedName } from "./core";
 import { App, Modal, Notice, Setting, TFile, TFolder } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -423,7 +423,7 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		];
 		const doc = placeChat([...yaml, ""].join("\n"), body);
 		await ensureFolder(p.app, folder);
-		const short = t.title || t.at.format("M月D日");
+		const short = (t.title && (datedName(t.title) ?? t.title)) || t.at.format("M月D日");
 		const title = sanitizeFileName(p.settings.layout === "area-folders" ? short : `${author} · ${short}`).slice(0, 80);
 		const path = await uniquePath(p.app, folder, title);
 		files.push(await writeFile(p.app, path, doc));
