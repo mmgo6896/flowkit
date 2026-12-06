@@ -1,11 +1,11 @@
-import { App, TFile } from "obsidian";
+import { App, TFile, normalizePath } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
-import { mapLimit, saveImage } from "./localimages";
+import { attachmentDir, mapLimit, saveImage } from "./localimages";
 import { readArchive, writeArchive } from "./chatimport";
 import { areaNames } from "./core";
 import { renderThread, RMsg } from "./chatrender";
@@ -177,8 +177,12 @@ async function localizeArticle(p: FlowKitPlugin, md: string, post: PostExport): 
 	const urls = [...new Set([...md.matchAll(/!\[\]\((https?:\/\/[^)\s]+)\)/g)].map((m) => m[1]))];
 	const local = new Map<string, string>();
 	let failed = 0;
+	const dir = attachmentDir(p, post.author);
 	await mapLimit(urls, 4, async (u, i) => {
-		const path = await saveImage(p, u, `${post.author}-${post.at.format("MMDD-HHmm")}-${i + 1}`, post.author);
+		const name = `${post.author}-${post.at.format("MMDD-HHmm")}-${i + 1}`;
+		// already downloaded by an earlier import of this post (same name): reuse it
+		const have = ["jpg", "png", "webp", "gif", "avif"].map((e) => normalizePath(`${dir}/${sanitizeFileName(name)}.${e}`)).find((x) => p.app.vault.getAbstractFileByPath(x));
+		const path = have ?? (await saveImage(p, u, name, post.author));
 		if (path) local.set(u, path);
 		else failed++;
 	});
