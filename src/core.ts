@@ -3,7 +3,7 @@ import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normali
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
-import { PROJECT_TYPE_TEMPLATES, folderBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, areaBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -1228,6 +1228,23 @@ export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
 /* ================= one-time upgrade of generated home bases ================= */
 
 /** rewrite 笔记总览 if it is our older generated version; drop the separate 交易复盘.base. Returns a message or "". */
+/**
+ * Replace every generated table on an area page (base blocks that look at this.file, with or
+ * without a heading) by the single combined one. Text the user wrote is left alone.
+ */
+export function mergeAreaTables(t: string, block: string): string {
+	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) return t;
+	const GEN = /(?:^###[^\n]*\n+)?```base\n(?:(?!```)[\s\S])*?this\.file(?:(?!```)[\s\S])*?```[ \t]*\n?/gm;
+	let first = true;
+	const out = t.replace(GEN, () => {
+		if (!first) return "";
+		first = false;
+		return `${block.trimEnd()}\n`;
+	});
+	if (first) return `${t.replace(/\s*$/, "")}\n\n${block.trimEnd()}\n`;
+	return out.replace(/\n{3,}/g, "\n\n");
+}
+
 export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	const s = p.settings;
 	const msgs: string[] = [];
@@ -1280,22 +1297,22 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 		if ("愿景" in front && (front["愿景"] == null || front["愿景"] === "")) await p.app.fileManager.processFrontMatter(f, (x) => delete x["愿景"]);
 	}
 
-	// area pages: projects are gone — the generated "进行中的项目" table becomes "这个领域里的内容"
-	const PROJECT_BLOCK = /### 进行中的项目\n+```base\n(?:(?!```)[\s\S])*?contains\("Project"\)[\s\S]*?\n```\n?/;
-	let swapped = 0;
+	// area pages: one combined table instead of 项目 / 领域笔记 / 领域资料 (which repeated each other)
+	let merged = 0;
 	const areaTplFile = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Area"));
 	for (const f of [...filesOfKind(p, ["Area"]), ...(areaTplFile instanceof TFile ? [areaTplFile] : [])]) {
 		const t = await p.app.vault.read(f);
-		if (!PROJECT_BLOCK.test(t)) continue;
-		await p.app.vault.modify(f, t.replace(PROJECT_BLOCK, folderBase().join("\n")));
-		if (f !== areaTplFile) swapped++;
+		const next = mergeAreaTables(t, areaBase(s).join("\n"));
+		if (next === t) continue;
+		await p.app.vault.modify(f, next);
+		if (f !== areaTplFile) merged++;
 	}
 	const noteTpl = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Note"));
 	if (noteTpl instanceof TFile) {
 		const t = await p.app.vault.read(noteTpl);
 		if (/^关联项目:[ \t]*$/m.test(t)) await p.app.vault.modify(noteTpl, t.replace(/^关联项目:[ \t]*\n/m, ""));
 	}
-	if (swapped) msgs.push(`${swapped} 个领域页的「进行中的项目」换成了「这个领域里的内容」`);
+	if (merged) msgs.push(`${merged} 个领域页的几张表合成了一张「这个领域的内容」`);
 
 	// area pages: drop the untouched "长期标准" prompt
 	let cleaned = 0;
@@ -1313,23 +1330,6 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	}
 	if (cleaned) msgs.push(`${cleaned} 个领域页去掉了「长期标准」提示`);
 
-	// area pages: the info table becomes "grouped by source"
-	let areasDone = 0;
-	for (const f of filesOfKind(p, ["Area"])) {
-		const t = await p.app.vault.read(f);
-		if (t.includes("name: 按来源")) continue;
-		if (!/```base[\s\S]*?"Info"[\s\S]*?```/.test(t)) {
-			// page made from a template without an info table: add one at the end
-			await p.app.vault.modify(f, `${t.replace(/\s*$/, "")}\n\n### 领域资料\n\n${areaInfoBase(s).join("\n")}\n`);
-			areasDone++;
-			continue;
-		}
-		const next = t.replace(/```base\n(?:(?!```)[\s\S])*?"Info"(?:(?!```)[\s\S])*?```/, areaInfoBase(s).join("\n"));
-		if (next !== t) {
-			await p.app.vault.modify(f, next);
-			areasDone++;
-		}
-	}
 	const tpl = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Area"));
 	if (tpl instanceof TFile) {
 		const t = await p.app.vault.read(tpl);
@@ -1337,7 +1337,6 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 			await p.app.vault.modify(tpl, t.replace(/```base\n(?:(?!```)[\s\S])*?"Info"(?:(?!```)[\s\S])*?```/, areaInfoBase(s).join("\n")));
 		}
 	}
-	if (areasDone) msgs.push(`${areasDone} 个领域页的「领域资料」改成按来源分组`);
 	return msgs.join("；");
 }
 

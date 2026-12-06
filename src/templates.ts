@@ -43,25 +43,42 @@ export function areaInfoBase(settings: FlowKitSettings): string[] {
 	];
 }
 
-/** everything in the area's folder (besides the area page itself), newest first */
-export function folderBase(): string[] {
+/** the one table on an area page: what lives in its folder plus anything that points at it, listed once */
+export function areaBase(settings: FlowKitSettings): string[] {
 	return [
-		"### 这个领域里的内容",
+		"### 这个领域的内容",
 		"",
 		"```base",
 		"filters:",
 		"  and:",
-		"    - file.inFolder(this.file.folder)",
 		"    - file.path != this.file.path",
+		`    - '!file.inFolder("${settings.dirs.tool}")'`,
+		"    - or:",
+		"        - file.inFolder(this.file.folder)",
+		"        - note[\"关联\"].contains(this.file.asLink())",
+		"        - note[\"关联领域\"].contains(this.file.asLink())",
+		"        - file.hasLink(this.file)",
 		"views:",
 		"  - type: table",
-		"    name: 最近更新",
+		"    name: 全部内容",
 		"    order:",
 		"      - file.name",
+		"      - 来源",
 		"      - file.mtime",
 		"    sort:",
 		"      - property: file.mtime",
 		"        direction: DESC",
+		"  - type: table",
+		"    name: 按来源",
+		"    order:",
+		"      - file.name",
+		"      - file.ctime",
+		"    sort:",
+		"      - property: file.ctime",
+		"        direction: DESC",
+		"    groupBy:",
+		"      property: 来源",
+		"      direction: ASC",
 		"```",
 		"",
 	];
@@ -144,9 +161,7 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 			return [
 				...front(settings, kind, ["创建日期: \"{{date}}\"", "备注:"]),
 				"",
-				...folderBase(),
-				...relatedBase(settings, "Note", "领域笔记", "关联领域"),
-				...relatedBase(settings, "Info", "领域资料", "关联"),
+				...areaBase(settings),
 			].join("\n");
 		case "Info":
 			return [
