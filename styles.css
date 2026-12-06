@@ -517,26 +517,30 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	.fk-root *, .fk-modal * { transition: none !important; animation: none !important; }
 }
 
-/* ---------- 整理后的聊天 / 评论：> [!chat] ---------- */
+/* ---------- 聊天 / 评论：> [!chat] ----------
+   A quiet feed: no boxes, times in a narrow left column, pictures as a strip.
+   Colours come from the theme (works with Minimal / Flexoki or any other). */
 .callout[data-callout="chat"] {
+	--fk-chat-gutter: 3.4em;
 	--callout-color: var(--fk-accent-rgb);
 	background: transparent;
 	border: 0;
 	border-radius: 0;
 	box-shadow: none;
-	padding: 0.15em 0 0.15em 0.95em;
-	margin: 0.9em 0;
-	border-left: 2px solid var(--fk-line-soft);
 	mix-blend-mode: normal;
-}
-.callout[data-callout="chat"]:has(.callout-title code) { border-left-color: rgba(var(--fk-accent-rgb), 0.45); }
-.callout[data-callout="chat"] .callout-title {
 	padding: 0;
+	margin: 0 0 1.25em;
+}
+.callout[data-callout="chat"] .callout-icon,
+.callout[data-callout="chat"] .callout-fold { display: none; }
+.callout[data-callout="chat"][data-callout-metadata~="solo"] > .callout-title { display: none; }
+
+/* title: name (+ 作者) for multi-person threads, date for comments */
+.callout[data-callout="chat"] > .callout-title {
+	padding: 0 0 0.15em var(--fk-chat-gutter);
 	gap: 0;
-	align-items: baseline;
 	color: var(--text-normal);
 }
-.callout[data-callout="chat"] .callout-icon { display: none; }
 .callout[data-callout="chat"] .callout-title-inner {
 	display: flex;
 	align-items: baseline;
@@ -545,44 +549,98 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	font-weight: 400;
 	line-height: 1.4;
 }
-.callout[data-callout="chat"] .callout-title-inner strong {
-	font-weight: 650;
-	font-size: 1.02em;
-	color: var(--text-normal);
-}
-.callout[data-callout="chat"] .callout-title-inner:has(code) strong { color: var(--fk-accent); }
+.callout[data-callout="chat"] .callout-title-inner strong { font-weight: 650; color: var(--text-normal); }
+.callout[data-callout="chat"] .callout-title-inner:has(code) strong { color: var(--text-accent); }
 .callout[data-callout="chat"] .callout-title-inner code {
 	font-family: var(--font-interface);
 	font-size: 0.72em;
 	line-height: 1.5;
-	padding: 0 0.5em;
-	border-radius: var(--fk-r-sm);
-	background: var(--fk-wash);
-	color: var(--fk-accent);
+	padding: 0 0.45em;
+	border-radius: 4px;
 	border: 0;
+	background: var(--background-modifier-hover);
+	color: var(--text-accent);
 }
 .callout[data-callout="chat"] .callout-title-inner em {
 	font-style: normal;
-	font-family: var(--fk-num);
-	font-variant-numeric: tabular-nums;
-	font-size: 0.86em;
+	font-size: 0.8em;
 	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
 }
-.callout[data-callout="chat"] .callout-content {
-	padding: 0;
-	margin-top: 0.3em;
+
+/* body: each message starts with *12:13*, which moves into the left column */
+.callout[data-callout="chat"] > .callout-content {
+	padding: 0 0 0 var(--fk-chat-gutter);
 	background: transparent;
 	color: var(--text-normal);
 	line-height: 1.75;
 }
-.callout[data-callout="chat"] .callout-content > p { margin: 0.25em 0; }
+.callout[data-callout="chat"] .callout-content > p {
+	position: relative;
+	margin: 0.2em 0;
+}
+.callout[data-callout="chat"] .callout-content > p > em:first-child {
+	position: absolute;
+	left: calc(-1 * var(--fk-chat-gutter));
+	width: calc(var(--fk-chat-gutter) - 0.9em);
+	top: 0.28em;
+	text-align: right;
+	font-style: normal;
+	font-size: 0.78em;
+	line-height: 1.6;
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+/* pictures: a strip of thumbnails, click to see full size */
 .callout[data-callout="chat"] .callout-content img {
-	border-radius: var(--fk-r-md);
-	border: 1px solid var(--fk-line-soft);
-	margin: 0.35em 0;
+	width: auto !important;
+	height: auto;
+	max-width: min(100%, 360px);
+	max-height: 240px;
+	object-fit: cover;
+	border-radius: 6px;
+	border: 1px solid var(--background-modifier-border);
+	margin: 0.25em 0.4em 0.25em 0;
+	vertical-align: top;
 	cursor: zoom-in;
 }
-.callout[data-callout="chat"] + .callout[data-callout="chat"] { margin-top: 1.15em; }
+
+/* replies: nested under the message they answer, with a thin rule */
+.callout[data-callout="chat"] .callout[data-callout="chat"] {
+	--fk-chat-gutter: 0px;
+	margin: 0.45em 0 0.6em;
+	padding-left: 0.85em;
+	border-left: 2px solid var(--background-modifier-border);
+	font-size: 0.95em;
+}
+
+/* comment threads (time in the title): no left column needed */
+.callout[data-callout="chat"]:not([data-callout-metadata~="solo"]):has(> .callout-title em) {
+	--fk-chat-gutter: 0px;
+}
+
+/* full-size picture viewer */
+.fk-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: var(--layer-modal, 50);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(0, 0, 0, 0.82);
+	cursor: zoom-out;
+	animation: fk-fade 0.12s ease-out;
+}
+.fk-lightbox img {
+	max-width: 94vw;
+	max-height: 94vh;
+	border-radius: 6px;
+	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.4);
+}
+@keyframes fk-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .fk-lightbox { animation: none; } }
 
 /* 导入聊天 */
 .fk-import-text {

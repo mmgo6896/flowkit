@@ -1,5 +1,5 @@
 import { renameTypeProperty } from "./typerename";
-import { migrateChatArchive } from "./chatimport";
+import { migrateChatArchive, rerenderChat } from "./chatimport";
 import { DropProjectsModal } from "./dropprojects";
 import { AreaFoldersModal, planRepair, planSourceFolders, RepairModal, SourceFoldersModal } from "./areafolders";
 import { startChatWatch } from "./chatwatch";
@@ -80,6 +80,28 @@ export default class FlowKitPlugin extends Plugin {
 			menu.addItem((i) => i.setTitle("移动到 FlowKit 草稿").setIcon("scissors").onClick(() => selectionToScratch(this, editor, true)));
 		}));
 
+		// click a picture in a chat card → full size; click again or Esc to close
+		this.registerDomEvent(document, "click", (e) => {
+			const t = e.target as HTMLElement | null;
+			if (!(t instanceof HTMLImageElement) || !t.closest('.callout[data-callout="chat"]')) return;
+			e.preventDefault();
+			e.stopPropagation();
+			const box = document.body.createDiv({ cls: "fk-lightbox" });
+			box.createEl("img", { attr: { src: t.currentSrc || t.src, alt: t.alt || "" } });
+			const close = () => {
+				box.remove();
+				document.removeEventListener("keydown", onKey, true);
+			};
+			const onKey = (k: KeyboardEvent) => {
+				if (k.key === "Escape") {
+					k.stopPropagation();
+					close();
+				}
+			};
+			box.onclick = close;
+			document.addEventListener("keydown", onKey, true);
+		}, { capture: true });
+
 		this.app.workspace.onLayoutReady(async () => {
 			const moved = await flattenTemplates(this);
 			if (moved) new Notice(`FlowKit：模板已整理到「工具/模板」（${moved} 个）`);
@@ -116,6 +138,18 @@ export default class FlowKitPlugin extends Plugin {
 			addExplorerButton(this);
 			await migrateChatArchive(this).catch(() => 0);
 			await renameTypeProperty(this).catch((e) => console.error("FlowKit rename type", e));
+			// one-time: imported chats get the new layout (rebuilt from the hidden archive; 摘要 / 我的想法 untouched)
+			if (!(this.settings.done ?? []).includes("chat-layout-2")) {
+				await this.cacheReady();
+				let n = 0;
+				for (const f of this.app.vault.getMarkdownFiles()) {
+					if (!this.app.metadataCache.getFileCache(f)?.frontmatter?.["帖子ID"]) continue;
+					if (await rerenderChat(this, f).catch(() => false)) n++;
+				}
+				(this.settings.done ??= []).push("chat-layout-2");
+				await this.saveSettings();
+				if (n) new Notice(`FlowKit：${n} 篇聊天换成了新排版`, 6000);
+			}
 			startChatWatch(this);
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
 			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);
@@ -270,6 +304,15 @@ export default class FlowKitPlugin extends Plugin {
 		this.addCommand({ id: "repair-layout", name: "收拾残留（模板副本、调试文件夹、Inbox）", callback: () => new RepairModal(this).open() });
 		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
+		this.addCommand({
+			id: "rerender-chat",
+			name: "重新排版这篇聊天（按存档重建原文）",
+			callback: async () => {
+				const f = this.app.workspace.getActiveFile();
+				if (!f) return void new Notice("先打开一篇导入的聊天");
+				new Notice((await rerenderChat(this, f)) ? "已重新排版" : "这篇没有聊天存档，或者已经是最新排版");
+			},
+		});
 		this.addCommand({ id: "import-chat", name: "导入聊天记录（Substack JSON）", callback: () => new ChatImportModal(this).open() });
 		this.addCommand({ id: "clean-paste", name: "整理粘贴的聊天/评论（去点赞数、换日期、回复变引用）", editorCallback: (e, v) => v instanceof MarkdownView && cleanCurrent(this, e, v) });
 		this.registerEvent(

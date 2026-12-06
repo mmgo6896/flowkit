@@ -1,3 +1,4 @@
+import { nestReplies, renderThread, RMsg } from "./chatrender";
 import { Editor, MarkdownView, Notice } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -212,9 +213,23 @@ export function cleanSocial(input: string, opts: CleanOptions): { text: string; 
 	}
 	const isAuthor = (n: string | null) => !!n && (n === author || marked.has(n));
 
+	/** split a block body into text and the pictures in it */
+	const toMsg = (bl: Block, fallbackName: string): RMsg => {
+		const images: string[] = [];
+		const text: string[] = [];
+		for (const l of bl.lines) {
+			const only = l.trim().match(/^(!\[[^\]]*\]\([^)]+\)\s*)+$/);
+			if (only) for (const m of l.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)) images.push(m[1]);
+			else text.push(l);
+		}
+		const name = bl.name ?? fallbackName;
+		return { name, isAuthor: isAuthor(name), at: bl.time, text: tidy(text), images, kids: [] };
+	};
+	const stamp = (t: Moment) => (t.hour() === 0 && t.minute() === 0 ? t.format("M/D") : t.format("HH:mm"));
+
 	if (aHits > 0) {
-		// chat: one message card per post, a small day line whenever the day changes
-		let day = "";
+		// chat: bursts become cards, a small day line whenever the day changes
+		const roots: RMsg[] = [];
 		for (const bl of blocks) {
 			const body = tidy(bl.lines);
 			if (!body && !bl.name) continue;
@@ -222,37 +237,30 @@ export function cleanSocial(input: string, opts: CleanOptions): { text: string; 
 				if (body) out.push(body, "");
 				continue;
 			}
-			const d = bl.time ? `${bl.time.format("M月D日")} ${cnWeek(bl.time)}` : "";
-			if (d && d !== day) {
-				out.push(`${H} ${d}`, "");
-				day = d;
-			}
-			card(out, bl.name ?? author ?? "", isAuthor(bl.name ?? author ?? null), bl.time ? bl.time.format("HH:mm") : "", body);
+			roots.push(toMsg(bl, author ?? ""));
 		}
+		out.push(renderThread(nestReplies(roots), { level: opts.level ?? 3, stamp }));
 	} else {
-		// first block is the post itself; the rest are comments
+		// first block is the post itself; the rest are comments, replies nested under what they answer
+		const comments: RMsg[] = [];
 		blocks.forEach((bl, idx) => {
 			const body = tidy(bl.lines);
 			if (!body) return;
 			if (idx === 0) {
 				out.push(body, "");
 				if (bl.time) out.push(`*发布于 ${when(bl.time)}*`, "");
-				if (blocks.length > 1) out.push(`${H} 评论`, "");
 				return;
 			}
-			card(out, bl.name ?? "匿名", isAuthor(bl.name), bl.time ? when(bl.time) : "", body);
+			comments.push(toMsg(bl, "匿名"));
 		});
+		if (comments.length) {
+			out.push(`${H} 评论`, "");
+			out.push(renderThread(nestReplies(comments), { days: false, burstMinutes: -1, timeInTitle: true, stamp: (t) => (t.hour() === 0 && t.minute() === 0 ? t.format("M/D") : t.format("M/D HH:mm")) }));
+		}
 	}
 	const first = blocks.map((b) => b.time).filter((t): t is Moment => !!t).sort((a, b) => a.valueOf() - b.valueOf())[0] ?? null;
 	return { text: out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n", first };
 
-	/** a message card: `> [!chat] **name** `作者` *time*` — styled by FlowKit, readable anywhere */
-	function card(o: string[], name: string, mineFlag: boolean, t: string, body: string) {
-		const title = [name ? `**${name}**` : "", mineFlag ? "`作者`" : "", t ? `*${t}*` : ""].filter(Boolean).join(" ");
-		o.push(`> [!chat] ${title}`);
-		for (const l of body.split("\n")) o.push(l ? `> ${l}` : ">");
-		o.push("");
-	}
 }
 
 function parseChat(lines: string[], opts: CleanOptions, nextNonEmpty: (i: number) => number): Block[] {

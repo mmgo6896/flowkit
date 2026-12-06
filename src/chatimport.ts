@@ -6,7 +6,7 @@ import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
-import { IMG_WIDTH } from "./clean";
+import { renderThread, RMsg } from "./chatrender";
 
 /**
  * Import a Substack chat thread from the JSON the page itself loads
@@ -151,39 +151,45 @@ export function parseSubstackChat(text: string, tz = 480): ChatThread[] {
 
 /* ---------- markdown ---------- */
 
-const quoteLines = (s: string, depth: number) =>
-	s.split("\n").map((l) => `${"> ".repeat(depth)}${l}`.replace(/\s+$/, "") || ">".repeat(depth));
-
-function cardLines(m: ChatMsg, depth: number, kids: Map<string, ChatMsg[]>): string[] {
-	const title = [`**${m.name}**`, m.isAuthor ? "`作者`" : "", `*${m.at.format("HH:mm")}*`].filter(Boolean).join(" ");
-	const body: string[] = [];
-	if (m.text) body.push(m.text.replace(/\n{3,}/g, "\n\n"));
-	for (const u of m.images) body.push(`![|${IMG_WIDTH}](${u})`);
-	const out = [`${"> ".repeat(depth)}[!chat] ${title}`, ...quoteLines(body.join("\n\n"), depth)];
-	for (const k of kids.get(m.id) ?? []) out.push(">".repeat(depth), ...cardLines(k, depth + 1, kids));
-	return out;
+export function threadMarkdown(t: ChatThread, level = 4): string {
+	const ids = new Set(t.messages.map((m) => m.id));
+	const node = new Map<string, RMsg>();
+	for (const m of t.messages) node.set(m.id, { name: m.name, isAuthor: m.isAuthor, at: m.at, text: m.text, images: m.images, kids: [] });
+	const roots: RMsg[] = [];
+	for (const m of t.messages) {
+		const n = node.get(m.id)!;
+		if (m.parent && ids.has(m.parent)) node.get(m.parent)!.kids.push(n);
+		else roots.push(n);
+	}
+	return renderThread(roots, { level });
 }
 
-export function threadMarkdown(t: ChatThread, level = 4): string {
-	const H = "#".repeat(level);
-	const ids = new Set(t.messages.map((m) => m.id));
-	const kids = new Map<string, ChatMsg[]>();
-	const roots: ChatMsg[] = [];
-	for (const m of t.messages) {
-		if (m.parent && ids.has(m.parent)) (kids.get(m.parent) ?? kids.set(m.parent, []).get(m.parent)!).push(m);
-		else roots.push(m);
-	}
-	const out: string[] = [];
-	let day = "";
-	for (const m of roots) {
-		const d = `${m.at.format("M月D日")} 周${"日一二三四五六"[m.at.day()]}`;
-		if (d !== day) {
-			out.push(`${H} ${d}`, "");
-			day = d;
-		}
-		out.push(...cardLines(m, 1, kids), "");
-	}
-	return out.join("\n").trim() + "\n";
+/** rebuild the 原文 of an imported chat from the archive (after a layout change) */
+export async function rerenderChat(p: FlowKitPlugin, f: TFile): Promise<boolean> {
+	const postId = String(fm(p.app, f)["帖子ID"] ?? "");
+	if (!postId) return false;
+	const d = await readArchive(p, postId);
+	if (!d?.messages?.length) return false;
+	const tz = p.settings.chatTz ?? 480;
+	const t: ChatThread = {
+		postId,
+		channelId: "",
+		author: d.author ?? "",
+		title: d.title ?? "",
+		at: moment(d.messages[0].at).utcOffset(tz),
+		link: d.link ?? "",
+		messages: d.messages.map((m: any) => ({ ...m, at: moment(m.at).utcOffset(tz) })),
+		deleted: d.deleted ?? [],
+		reported: d.reported ?? null,
+	};
+	const body = threadMarkdown(t);
+	let changed = false;
+	await p.app.vault.process(f, (doc) => {
+		const next = replaceSection(doc, "原文", body);
+		changed = !!next && next !== doc;
+		return next ?? doc;
+	});
+	return changed;
 }
 
 /* ---------- writing notes ---------- */
