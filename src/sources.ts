@@ -69,7 +69,7 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 	const clean = sanitizeFileName(name);
 	const existing = sourcePages(p).find((f) => f.basename === clean);
 	if (existing) return existing;
-	const dir = p.settings.layout === "area-folders" ? folderForMaterial(p, areaOfSource(p, clean)) : p.settings.dirs.info;
+	const dir = p.settings.layout === "area-folders" ? folderForMaterial(p, areaOfSource(p, clean), clean) : p.settings.dirs.info;
 	await ensureFolder(p.app, dir);
 	const path = normalizePath(`${dir}/${clean}.md`);
 	const at = p.app.vault.getAbstractFileByPath(path);

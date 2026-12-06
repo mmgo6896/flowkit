@@ -181,7 +181,7 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 	const s = p.settings;
 	let title = sanitizeFileName(o.title) || "未命名";
 	if (s.title.includeTimestamp && o.kind !== "Area") title = `${moment().format(s.title.dateFormat)} - ${title}`;
-	if (o.kind === "Info" && o.source) title = `${sanitizeFileName(o.source)} · ${title}`;
+	if (o.kind === "Info" && o.source && s.layout !== "area-folders") title = `${sanitizeFileName(o.source)} · ${title}`;
 	const tpl = await readTemplate(p, objectTemplatePath(p, o.kind), () => defaultObjectTemplate(s, o.kind));
 	const content = renderTemplate(tpl, {
 		title: o.title,
@@ -194,7 +194,8 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 		if (o.kind === "Area") folder = areaDir(p, title);
 		else if (o.kind === "Info") {
 			const relArea = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename : null;
-			folder = folderForMaterial(p, relArea ?? (o.source ? areaOfSource(p, sanitizeFileName(o.source)) : null));
+			const src = o.source ? sanitizeFileName(o.source) : null;
+			folder = folderForMaterial(p, relArea ?? (src ? areaOfSource(p, src) : null), src);
 		}
 	}
 	await ensureFolder(p.app, folder);

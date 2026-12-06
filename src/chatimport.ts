@@ -329,10 +329,11 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		const doc = [...yaml, "", "### 摘要", "", "- ", "", "### 原文", "", body, "### 我的想法", "", "- ", ""].join("\n");
 		const folder =
 			p.settings.layout === "area-folders"
-				? folderForMaterial(p, rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author))
+				? folderForMaterial(p, rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author), author)
 				: p.settings.dirs.info;
 		await ensureFolder(p.app, folder);
-		const title = sanitizeFileName(`${author} · ${t.title || t.at.format("M月D日")}`).slice(0, 80);
+		const short = t.title || t.at.format("M月D日");
+		const title = sanitizeFileName(p.settings.layout === "area-folders" ? short : `${author} · ${short}`).slice(0, 80);
 		const path = await uniquePath(p.app, folder, title);
 		files.push(await writeFile(p.app, path, doc));
 	}

@@ -60,9 +60,113 @@ export function areaOfFile(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames
 	return null;
 }
 
-/** folder for new material: the area's folder, or 笔记 when there is no area yet */
-export function folderForMaterial(p: FlowKitPlugin, area: string | null): string {
-	return area ? areaDir(p, area) : p.settings.dirs.note;
+/** folder for new material: the source's folder inside the area (投资/Mistery), the area's folder, or 笔记 */
+export function folderForMaterial(p: FlowKitPlugin, area: string | null, source?: string | null): string {
+	if (!area) return p.settings.dirs.note;
+	return source ? normalizePath(`${areaDir(p, area)}/${source}`) : areaDir(p, area);
+}
+
+/** "Mistery · 11-28付费订阅禁言群" → "11-28付费订阅禁言群" once it sits in the Mistery folder */
+export function stripSourcePrefix(base: string, source: string): string {
+	const esc = source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const out = base.replace(new RegExp(`^${esc}\\s*[·・\\-—:：]\\s*`), "").trim();
+	return out || base;
+}
+
+/** first 来源 of a material note */
+export function sourceOf(p: FlowKitPlugin, f: TFile): string | null {
+	const v = asArray(fm(p.app, f)["来源"])[0];
+	return v ? linkName(String(v)) : null;
+}
+
+/* ---------- one person, one folder ---------- */
+
+export interface SourceMove {
+	file: TFile;
+	to: string;
+	name: string;
+	why: string;
+}
+
+export function planSourceFolders(p: FlowKitPlugin): SourceMove[] {
+	const s = p.settings;
+	const areas = new Set(areaNames(p));
+	const tool = normalizePath(s.dirs.tool);
+	const moves: SourceMove[] = [];
+	const add = (f: TFile, to: string, name: string, why: string) => {
+		if (f.parent?.path === to && f.basename === name) return;
+		moves.push({ file: f, to, name, why });
+	};
+	const sourceArea = new Map<string, string | null>();
+	const areaFor = (name: string) => {
+		if (!sourceArea.has(name)) sourceArea.set(name, areaOfSource(p, name, areas));
+		return sourceArea.get(name)!;
+	};
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (f.path.startsWith(`${tool}/`) || isExcluded(s, f.path)) continue;
+		if (isSourcePage(p, f)) {
+			const area = areaFor(f.basename);
+			if (area) add(f, folderForMaterial(p, area, f.basename), f.basename, "来源页");
+			continue;
+		}
+		if (fileKind(p.app, s, f) !== "Info") continue;
+		const src = sourceOf(p, f);
+		if (!src) continue;
+		const area = areaFor(src);
+		if (!area || !p.app.metadataCache.getFirstLinkpathDest(src, "")) continue;
+		add(f, folderForMaterial(p, area, src), stripSourcePrefix(f.basename, src), `${src} 的资料`);
+	}
+	return moves;
+}
+
+export async function runSourceFolders(p: FlowKitPlugin, moves: SourceMove[]): Promise<number> {
+	for (const m of moves) {
+		await ensureFolder(p.app, m.to);
+		const target = normalizePath(`${m.to}/${m.name}.${m.file.extension}`);
+		const path = p.app.vault.getAbstractFileByPath(target) ? await uniquePath(p.app, m.to, m.name, m.file.extension) : target;
+		await p.app.fileManager.renameFile(m.file, path);
+	}
+	(p.settings.done ??= []).push("source-folders");
+	await p.saveSettings();
+	return moves.length;
+}
+
+export class SourceFoldersModal extends Modal {
+	constructor(private p: FlowKitPlugin, private after?: () => void) {
+		super(p.app);
+	}
+	onOpen() {
+		const { contentEl } = this;
+		this.titleEl.setText("每个来源一个文件夹");
+		const moves = planSourceFolders(this.p);
+		if (!moves.length) {
+			contentEl.createEl("p", { text: "没有要移动的文件。" });
+			return;
+		}
+		contentEl.createEl("p", {
+			cls: "setting-item-description",
+			text: "每个人的来源页和他的资料放进同一个文件夹（如「投资/Mistery/」），文件名去掉开头的人名。链接会自动更新。",
+		});
+		const ul = contentEl.createEl("ul");
+		for (const m of moves) ul.createEl("li", { text: `${m.file.path} → ${m.to}/${m.name}.${m.file.extension}` });
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText("取消").onClick(() => this.close()))
+			.addButton((b) =>
+				b
+					.setButtonText(`移动 ${moves.length} 个文件`)
+					.setCta()
+					.onClick(async () => {
+						b.setDisabled(true);
+						const n = await runSourceFolders(this.p, moves);
+						new Notice(`已移动 ${n} 个文件`);
+						this.close();
+					}),
+			);
+	}
+	onClose() {
+		this.contentEl.empty();
+		this.after?.();
+	}
 }
 
 /* ---------- one-time move ---------- */
@@ -234,7 +338,8 @@ export function planRepair(p: FlowKitPlugin): RepairItem[] {
 		const kind = fileKind(p.app, s, f);
 		if (kind !== "Info" && !isSourcePage(p, f)) continue;
 		const area = areaOfFile(p, f, areas);
-		out.push({ file: f, action: "move", to: folderForMaterial(p, area), why: isSourcePage(p, f) ? "来源页" : "资料" });
+		const src = isSourcePage(p, f) ? f.basename : sourceOf(p, f);
+		out.push({ file: f, action: "move", to: folderForMaterial(p, area, src), why: isSourcePage(p, f) ? "来源页" : "资料" });
 	}
 	// Remotely Save debug export and an empty inbox
 	const dbg = p.app.vault.getAbstractFileByPath("_debug_remotely_save");
@@ -258,7 +363,7 @@ export async function runRepair(p: FlowKitPlugin, items: RepairItem[]): Promise<
 }
 
 export class RepairModal extends Modal {
-	constructor(private p: FlowKitPlugin) {
+	constructor(private p: FlowKitPlugin, private after?: () => void) {
 		super(p.app);
 	}
 	onOpen() {
@@ -287,5 +392,6 @@ export class RepairModal extends Modal {
 	}
 	onClose() {
 		this.contentEl.empty();
+		this.after?.();
 	}
 }
