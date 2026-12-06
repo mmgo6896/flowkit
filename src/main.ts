@@ -8,6 +8,7 @@ import { ChatImportModal } from "./chatimport";
 import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isSourceByPlace } from "./utils";
+import { addHealthBlock, registerHealthBlock } from "./healthblock";
 import { ACTIONS, actionById } from "./actions";
 import {
 	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
@@ -32,6 +33,7 @@ export default class FlowKitPlugin extends Plugin {
 	async onload() {
 		const raw = await this.loadData();
 		this.settings = mergeSettings(raw);
+		registerHealthBlock(this);
 		if (!raw) {
 			// first run: reuse an existing FLO.W-style template folder if the vault has one
 			await this.saveSettings();
@@ -128,6 +130,7 @@ export default class FlowKitPlugin extends Plugin {
 			const renamed = await tidyDateNames(this).catch(() => 0);
 			await sourceDateColumns(this).catch(() => 0);
 			await tidyAreaPages(this).catch(() => 0);
+			if (await addHealthBlock(this).catch(() => false)) new Notice("FlowKit：健康页加上了最近 30 天的身体数据", 6000);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
 			if (leanM) new Notice(`FlowKit：${leanM} 篇去掉了重复的属性，只留 来源 · 日期 · 链接`, 7000);
 			if (lean) new Notice(`FlowKit：${lean} 个来源页去掉了用不到的属性（文件夹已经说明它是来源、属于哪个领域）`, 7000);

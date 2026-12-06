@@ -124,3 +124,4 @@ export const Platform = { isDesktopApp: true, isMobile: false };
 export let requestUrlImpl: (o: any) => Promise<any> = async () => ({ status: 404, headers: {}, arrayBuffer: new ArrayBuffer(0) });
 export function setRequestUrl(fn: (o: any) => Promise<any>) { requestUrlImpl = fn; }
 export async function requestUrl(o: any) { return requestUrlImpl(o); }
+export class MarkdownRenderChild extends Component { constructor(public containerEl: HTMLElement) { super(); } }

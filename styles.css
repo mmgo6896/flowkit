@@ -660,3 +660,22 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 .fk-import-file { margin: 0.25em 0 0.5em; }
 
 .fk-grid.cols-1 { grid-template-columns: 1fr; }
+
+/* ---------- 健康页：最近 30 天身体数据 (```flowkit-health```) ---------- */
+.fk-hb { margin: 0.4em 0 1.6em; }
+.fk-hb-empty { color: var(--text-muted); font-size: var(--font-ui-small); padding: 0.8em 0; }
+.fk-hb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.7em; }
+.fk-hb-card { border: 1px solid var(--background-modifier-border); border-radius: 10px; padding: 0.7em 0.85em 0.4em; background: var(--background-primary); }
+.fk-hb-name { font-size: var(--font-ui-small); color: var(--text-muted); }
+.fk-hb-big { font-size: 1.6em; font-weight: 600; line-height: 1.2; margin-top: 0.15em; font-variant-numeric: tabular-nums; }
+.fk-hb-unit { font-size: 0.5em; font-weight: 400; color: var(--text-muted); margin-left: 0.3em; }
+.fk-hb-sub { font-size: var(--font-ui-smaller); color: var(--text-faint); margin: 0.15em 0 0.2em; }
+.fk-hb-card.is-met .fk-hb-sub { color: var(--fk-accent); }
+.fk-hb-card .fk-curve .fk-svg { max-height: 64px; width: 100%; }
+.fk-hb-card .fk-axis { display: none; }
+.fk-hb-table { width: 100%; margin-top: 1em; border-collapse: collapse; font-size: var(--font-ui-small); font-variant-numeric: tabular-nums; }
+.fk-hb-table th { text-align: right; font-weight: 500; color: var(--text-muted); padding: 0.35em 0.5em; border-bottom: 1px solid var(--background-modifier-border); }
+.fk-hb-table td { text-align: right; padding: 0.3em 0.5em; border-bottom: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border)); }
+.fk-hb-table th:first-child, .fk-hb-table td:first-child { text-align: left; }
+.fk-hb-table td.is-met { color: var(--fk-accent); }
+.fk-hb-table td.is-low { color: var(--text-muted); }
