@@ -1,7 +1,7 @@
 import { Modal, Notice, normalizePath, Setting, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { areaNames, filesOfKind } from "./core";
-import { isSourcePage } from "./sources";
+import { isSourcePage, sourcePageContent } from "./sources";
 import { asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
 
 /**
@@ -123,13 +123,32 @@ export function planSourceFolders(p: FlowKitPlugin): SourceMove[] {
 		const src = sourceOf(p, f);
 		if (!src) continue;
 		const area = areaFor(src) ?? areaOfPath(p, f.path, areas);
-		if (!area || !p.app.metadataCache.getFirstLinkpathDest(src, "")) continue;
+		if (!area) continue;
 		add(f, folderForMaterial(p, area, src), stripSourcePrefix(f.basename, src), `${src} 的资料`);
 	}
 	return moves;
 }
 
+/** sources whose material is being sorted but whose page does not exist (deleted, or never made) */
+export function missingSources(p: FlowKitPlugin, moves: SourceMove[]): string[] {
+	const names = new Set<string>();
+	for (const m of moves) {
+		if (isSourcePage(p, m.file)) continue;
+		const src = sourceOf(p, m.file);
+		if (src && !p.app.metadataCache.getFirstLinkpathDest(src, "")) names.add(src);
+	}
+	return [...names];
+}
+
 export async function runSourceFolders(p: FlowKitPlugin, moves: SourceMove[]): Promise<number> {
+	// recreate missing source pages first, straight into their folder
+	for (const name of missingSources(p, moves)) {
+		const m = moves.find((x) => sourceOf(p, x.file) === name);
+		if (!m) continue;
+		await ensureFolder(p.app, m.to);
+		const path = normalizePath(`${m.to}/${name}.md`);
+		if (!p.app.vault.getAbstractFileByPath(path)) await p.app.vault.create(path, sourcePageContent(p, name, ""));
+	}
 	for (const m of moves) {
 		await ensureFolder(p.app, m.to);
 		const target = normalizePath(`${m.to}/${m.name}.${m.file.extension}`);
@@ -158,6 +177,10 @@ export class SourceFoldersModal extends Modal {
 			text: "每个人的来源页和他的资料放进同一个文件夹（如「投资/Mistery/」），文件名去掉开头的人名。链接会自动更新。",
 		});
 		const ul = contentEl.createEl("ul");
+		for (const name of missingSources(this.p, moves)) {
+			const m = moves.find((x) => sourceOf(this.p, x.file) === name);
+			if (m) ul.createEl("li", { text: `新建来源页：${m.to}/${name}.md（原来的不见了）` });
+		}
 		for (const m of moves) ul.createEl("li", { text: `${m.file.path} → ${m.to}/${m.name}.${m.file.extension}` });
 		new Setting(contentEl)
 			.addButton((b) => b.setButtonText("取消").onClick(() => this.close()))
