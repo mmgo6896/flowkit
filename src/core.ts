@@ -98,7 +98,7 @@ export function folderFor(p: FlowKitPlugin, kind: ObjectKind, value: string | un
 	if (!g) {
 		// no active routing rule for this kind: use the kind's home folder, never the inbox
 		const d = p.settings.dirs;
-		return { Task: d.task, Project: d.project, Note: d.note, Info: d.info }[kind] || d.inbox;
+		return { Task: d.task, Project: d.project, Note: d.note, Info: d.info }[kind] || d.note;
 	}
 	if (value && g.routes[value] != null) return g.routes[value];
 	return g.defaultFolder;
