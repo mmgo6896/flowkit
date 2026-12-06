@@ -1,13 +1,14 @@
 import { Notice, Platform } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
+import { importPosts, parsePostExport, postSummary } from "./postimport";
 
 /**
  * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
  * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
  * (every message is kept in the plugin's hidden chat-archive, so nothing is lost).
  */
-const PATTERN = /^substack-chat.*\.json$/i;
+const PATTERN = /^substack[-_].*\.json$/i;
 
 export function defaultWatchDir(): string {
 	try {
@@ -52,6 +53,20 @@ export function startChatWatch(p: FlowKitPlugin) {
 					if (Date.now() - st.mtimeMs < 1500) continue;
 					text = fs.readFileSync(full, "utf8");
 				} catch {
+					continue;
+				}
+				const posts = parsePostExport(text, p.settings.chatTz ?? 480);
+				if (posts) {
+					if (!posts.length) continue;
+					const r = await importPosts(p, posts);
+					try {
+						fs.unlinkSync(full);
+					} catch {
+						/* imported again next time: only the comments refresh */
+					}
+					new Notice(`FlowKit 已自动导入 Substack 文章\n${postSummary(r)}`, 10000);
+					const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
+					if (open) await p.app.workspace.getLeaf(false).openFile(open);
 					continue;
 				}
 				const threads = parseSubstackChat(text, p.settings.chatTz ?? 480);
