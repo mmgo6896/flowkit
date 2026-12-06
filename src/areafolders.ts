@@ -2,7 +2,7 @@ import { Modal, Notice, normalizePath, Setting, TFile, TFolder } from "obsidian"
 import type FlowKitPlugin from "./main";
 import { areaNames, filesOfKind } from "./core";
 import { isSourcePage } from "./sources";
-import { asArray, ensureFolder, fileKind, fm, uniquePath } from "./utils";
+import { asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
 
 /**
  * Layout: every area is a folder holding its page and everything collected about it.
@@ -113,10 +113,11 @@ export function planAreaFolders(p: FlowKitPlugin): { moves: AreaMove[]; leftover
 		}
 	}
 
-	// 3. 信息/ and any material outside the area folders
+	// 3. 信息/ and any material outside the area folders (never templates or anything under 工具)
 	const infoRoot = normalizePath(s.dirs.info);
+	const toolRoot = normalizePath(s.dirs.tool);
 	for (const f of p.app.vault.getFiles()) {
-		if (planned.has(f.path)) continue;
+		if (planned.has(f.path) || f.path.startsWith(`${toolRoot}/`) || f.path.startsWith(`${normalizePath(s.templateFolder)}/`) || isExcluded(s, f.path)) continue;
 		if (names.some((a) => f.path.startsWith(`${to(a)}/`))) continue;
 		const inInfo = f.path.startsWith(`${infoRoot}/`);
 		const kind = f.extension === "md" ? fileKind(p.app, s, f) : null;
@@ -204,5 +205,87 @@ export class AreaFoldersModal extends Modal {
 	onClose() {
 		this.contentEl.empty();
 		this.after?.();
+	}
+}
+
+/* ---------- one-off repair after the 2.3/2.4 moves ---------- */
+
+interface RepairItem {
+	file: TFile | TFolder;
+	action: "trash" | "move";
+	to?: string;
+	why: string;
+}
+
+export function planRepair(p: FlowKitPlugin): RepairItem[] {
+	const s = p.settings;
+	const out: RepairItem[] = [];
+	const areas = new Set(areaNames(p));
+	const tf = normalizePath(s.templateFolder);
+	// copies of the info template that an earlier move dragged into 笔记
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (f.parent?.path !== normalizePath(s.dirs.note) || !/^信息模板( \d+)?$/.test(f.basename)) continue;
+		if (p.app.vault.getAbstractFileByPath(`${tf}/信息模板.md`)) out.push({ file: f, action: "trash", why: "模板的多余副本（工具/模板 里还有原件）" });
+	}
+	// source / info pages left in the inbox or the vault root
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const dir = f.parent?.path ?? "";
+		if (dir !== normalizePath(s.dirs.inbox) && dir !== "/" && dir !== "") continue;
+		const kind = fileKind(p.app, s, f);
+		if (kind !== "Info" && !isSourcePage(p, f)) continue;
+		const area = areaOfFile(p, f, areas);
+		out.push({ file: f, action: "move", to: folderForMaterial(p, area), why: isSourcePage(p, f) ? "来源页" : "资料" });
+	}
+	// Remotely Save debug export and an empty inbox
+	const dbg = p.app.vault.getAbstractFileByPath("_debug_remotely_save");
+	if (dbg instanceof TFolder) out.push({ file: dbg, action: "trash", why: "Remotely Save 的调试导出，用不到" });
+	return out;
+}
+
+export async function runRepair(p: FlowKitPlugin, items: RepairItem[]): Promise<void> {
+	for (const it of items) {
+		if (!p.app.vault.getAbstractFileByPath(it.file.path)) continue;
+		if (it.action === "trash") await p.app.fileManager.trashFile(it.file);
+		else if (it.file instanceof TFile && it.to) {
+			await ensureFolder(p.app, it.to);
+			const target = normalizePath(`${it.to}/${it.file.name}`);
+			const path = p.app.vault.getAbstractFileByPath(target) ? await uniquePath(p.app, it.to, it.file.basename) : target;
+			await p.app.fileManager.renameFile(it.file, path);
+		}
+	}
+	const inbox = p.app.vault.getAbstractFileByPath(normalizePath(p.settings.dirs.inbox));
+	if (inbox instanceof TFolder && !inbox.children.length) await p.app.fileManager.trashFile(inbox);
+}
+
+export class RepairModal extends Modal {
+	constructor(private p: FlowKitPlugin) {
+		super(p.app);
+	}
+	onOpen() {
+		const { contentEl } = this;
+		this.titleEl.setText("收拾几处残留");
+		const items = planRepair(this.p);
+		if (!items.length) {
+			contentEl.createEl("p", { text: "没有要收拾的。" });
+			return;
+		}
+		const ul = contentEl.createEl("ul");
+		for (const it of items) ul.createEl("li", { text: it.action === "trash" ? `放进回收站：${it.file.path}（${it.why}）` : `移动 ${it.file.path} → ${it.to}/（${it.why}）` });
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText("取消").onClick(() => this.close()))
+			.addButton((b) =>
+				b
+					.setButtonText("确认")
+					.setCta()
+					.onClick(async () => {
+						b.setDisabled(true);
+						await runRepair(this.p, items);
+						new Notice("已收拾好");
+						this.close();
+					}),
+			);
+	}
+	onClose() {
+		this.contentEl.empty();
 	}
 }

@@ -63,7 +63,7 @@ async function runDropProjects(p: FlowKitPlugin, plan: Plan): Promise<void> {
 }
 
 export class DropProjectsModal extends Modal {
-	constructor(private p: FlowKitPlugin) {
+	constructor(private p: FlowKitPlugin, private after?: () => void) {
 		super(p.app);
 	}
 	onOpen() {
@@ -95,5 +95,6 @@ export class DropProjectsModal extends Modal {
 	}
 	onClose() {
 		this.contentEl.empty();
+		this.after?.();
 	}
 }

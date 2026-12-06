@@ -1,5 +1,5 @@
 import { DropProjectsModal } from "./dropprojects";
-import { AreaFoldersModal } from "./areafolders";
+import { AreaFoldersModal, planRepair, RepairModal } from "./areafolders";
 import { startChatWatch } from "./chatwatch";
 import { ChatImportModal } from "./chatimport";
 import { cleanCurrent } from "./clean";
@@ -87,12 +87,15 @@ export default class FlowKitPlugin extends Plugin {
 			const done = (this.settings.done ??= []);
 			const askArea = this.settings.dirs.area !== "" && !done.includes("area-root-prompt");
 			const askProjects = !done.includes("drop-projects") && !done.includes("drop-projects-prompt");
+			const askRepair = this.settings.layout === "area-folders" && !done.includes("repair-prompt") && planRepair(this).length > 0;
+			if (askRepair) done.push("repair-prompt");
 			if (askArea) done.push("area-root-prompt");
 			if (askProjects) done.push("drop-projects-prompt");
-			if (askArea || askProjects) {
+			if (askArea || askProjects || askRepair) {
 				await this.saveSettings();
-				const projects = () => askProjects && new DropProjectsModal(this).open();
-				window.setTimeout(() => (askArea ? new AreaFoldersModal(this, projects).open() : projects()), 1200);
+				const repair = () => askRepair && new RepairModal(this).open();
+				const projects = () => (askProjects ? new DropProjectsModal(this, repair).open() : repair());
+				window.setTimeout(() => (askArea ? new AreaFoldersModal(this, () => projects()).open() : projects()), 1200);
 			}
 			const up = await upgradeHomeBases(this);
 			if (up) new Notice(`FlowKit：${up}`);
@@ -236,6 +239,7 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("area-health", "领域体检", () => new AreaHealthModal(this).open());
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
+		this.addCommand({ id: "repair-layout", name: "收拾残留（模板副本、调试文件夹、Inbox）", callback: () => new RepairModal(this).open() });
 		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
 		this.addCommand({ id: "import-chat", name: "导入聊天记录（Substack JSON）", callback: () => new ChatImportModal(this).open() });

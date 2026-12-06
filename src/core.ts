@@ -30,7 +30,7 @@ export function statusValue(v: string): string[] {
 export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): Promise<number> {
 	const s = p.settings;
 	const folders = new Set<string>([
-		s.dirs.home, s.dirs.area, s.dirs.inbox, s.dirs.tool, `${s.dirs.tool}/附件`,
+		s.dirs.home, s.dirs.area, s.dirs.tool, `${s.dirs.tool}/附件`,
 		s.templateFolder, s.capture.dailyFolder,
 	]);
 	folders.add(s.dirs.note);
