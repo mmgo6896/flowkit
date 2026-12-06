@@ -257,7 +257,7 @@ export class ReportView extends ItemView {
 		this.kpi(kpis, fmt(sum(withPnl)), "累计盈亏", `${withPnl.length} 天有记录`, undefined, sum(withPnl) >= 0 ? "up" : "down");
 		this.kpi(kpis, withPnl.length ? `${Math.round((wins / withPnl.length) * 100)}%` : "—", "胜率（按天）", `${wins} 胜 / ${withPnl.length - wins} 负`, undefined, "blue");
 		this.kpi(kpis, moods.length ? (moods.reduce((a, r) => a + r.mood!, 0) / moods.length).toFixed(1) : "—", "平均情绪", "1 很差 · 5 很好", undefined, "violet");
-		this.kpi(kpis, rows.length, "复盘篇数", `连续性看下面热力图`, () => this.openBase("笔记总览.base"), "amber");
+		this.kpi(kpis, rows.length, "复盘篇数", `连续性看下面热力图`, () => this.openBase("总览.base"), "amber");
 
 		const cum: number[] = [];
 		let acc = 0;
@@ -286,7 +286,7 @@ export class ReportView extends ItemView {
 		moodCard.createDiv({ cls: "fk-muted fk-small", text: "每档情绪下的平均日盈亏，用来看心态对结果的影响" });
 
 		heatmap(this.card(this.body, "复盘连续性"), this.byDay(rows.map((r) => r.date.getTime())), this.p.settings.report.heatmapDays, " 篇");
-		const list = this.card(this.body, "最近复盘", "", { label: "打开汇总表", run: () => this.openBase("笔记总览.base") });
+		const list = this.card(this.body, "最近复盘", "", { label: "打开汇总表", run: () => this.openBase("总览.base") });
 		const l = list.createDiv("fk-list");
 		for (const r of [...rows].reverse().slice(0, 12)) {
 			const row = l.createDiv("fk-list-row");
@@ -376,7 +376,7 @@ export class ReportView extends ItemView {
 	private overview() {
 		const weekAgo = Date.now() - 7 * DAY;
 		const kpis = this.body.createDiv("fk-kpi-row");
-		const baseFor: Record<ObjectKind, string> = { Task: "任务总览.base", Project: "项目总览.base", Note: "笔记总览.base", Info: "信息总览.base", Area: "领域总览.base" };
+		const baseFor: Record<ObjectKind, string> = { Task: "任务总览.base", Project: "项目总览.base", Note: "总览.base", Info: "总览.base", Area: "领域总览.base" };
 		VISIBLE_KINDS.forEach((k, i) => {
 			const list = this.of(k);
 			const open = k === "Note" || k === "Area" ? list.length : list.filter((o) => o.status !== "Done").length;
@@ -586,9 +586,9 @@ export class ReportView extends ItemView {
 		const by = (u: NoteUse) => list.filter((o) => o.use === u);
 		const ideas = by("想法");
 		const kpis = this.body.createDiv("fk-kpi-row");
-		this.kpi(kpis, ideas.length, "想法", `本月 +${ideas.filter((o) => o.created > moment().startOf("month").valueOf()).length}`, () => this.openBase("笔记总览.base"), "accent");
-		this.kpi(kpis, by("日记").length, "日记", "", () => this.openBase("笔记总览.base"), "blue");
-		this.kpi(kpis, by("复盘").length, "交易复盘", "", () => this.openBase("笔记总览.base"), "violet");
+		this.kpi(kpis, ideas.length, "想法", `本月 +${ideas.filter((o) => o.created > moment().startOf("month").valueOf()).length}`, () => this.openBase("总览.base"), "accent");
+		this.kpi(kpis, by("日记").length, "日记", "", () => this.openBase("总览.base"), "blue");
+		this.kpi(kpis, by("复盘").length, "交易复盘", "", () => this.openBase("总览.base"), "violet");
 		this.kpi(kpis, list.filter((o) => o.created > Date.now() - 7 * DAY).length, "本周新增", "", undefined, "amber");
 
 		const g = this.grid("2");
@@ -604,7 +604,7 @@ export class ReportView extends ItemView {
 		hbars(this.card(g, "想法按领域"), [...byArea.entries()].sort((a, b) => b[1] - a[1]).map(([label, value], i) => ({ label, value, tone: label === "未关联领域" ? "slate" : TONES[i % TONES.length] })));
 
 		heatmap(this.card(this.body, "写作热力图 · 每天新建的笔记"), this.byDay(list.map((o) => o.created)), this.p.settings.report.heatmapDays, " 篇");
-		this.fileList(this.card(this.body, "最近的想法", "", { label: "查看全部", run: () => this.openBase("笔记总览.base") }),
+		this.fileList(this.card(this.body, "最近的想法", "", { label: "查看全部", run: () => this.openBase("总览.base") }),
 			[...ideas].sort((a, b) => b.modified - a.modified).slice(0, 12).map((o) => ({ file: o.file, meta: moment(o.modified).fromNow() })), "还没有想法笔记");
 	}
 
@@ -613,7 +613,7 @@ export class ReportView extends ItemView {
 		const list = this.of("Info");
 		const withStatus = !!groupFor(this.p, "Info");
 		const kpis = this.body.createDiv("fk-kpi-row");
-		this.kpi(kpis, list.length, "全部信息", "", () => this.openBase("信息总览.base"));
+		this.kpi(kpis, list.length, "全部信息", "", () => this.openBase("总览.base"));
 		this.kpi(kpis, list.filter((o) => o.created > Date.now() - 7 * DAY).length, "本周收藏", "", undefined, "blue");
 		this.kpi(kpis, list.filter((o) => o.created > moment().startOf("month").valueOf()).length, "本月收藏", "", undefined, "violet");
 		const g = this.grid("2");

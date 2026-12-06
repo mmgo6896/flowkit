@@ -3,7 +3,7 @@ import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normali
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
-import { PROJECT_TYPE_TEMPLATES, areaBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -1251,6 +1251,18 @@ export function mergeAreaTables(t: string, block: string): string {
 export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	const s = p.settings;
 	const msgs: string[] = [];
+	// 笔记总览 + 信息总览 → one 总览 (renamed in place so links keep working)
+	const oldNotes = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/笔记总览.base`));
+	const oldInfo = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/信息总览.base`));
+	const total = normalizePath(`${s.dirs.home}/总览.base`);
+	if ((oldNotes instanceof TFile || oldInfo instanceof TFile) && !p.app.vault.getAbstractFileByPath(total)) {
+		const keep = oldNotes instanceof TFile ? oldNotes : (oldInfo as TFile);
+		await p.app.fileManager.renameFile(keep, total);
+		await p.app.vault.modify(keep, overviewBase(s));
+		const other = oldNotes instanceof TFile && oldInfo instanceof TFile ? oldInfo : null;
+		if (other && /name: (最近收藏|按来源分组)/.test(await p.app.vault.read(other))) await p.app.fileManager.trashFile(other);
+		msgs.push("笔记总览和信息总览合成了一个「总览」");
+	}
 	const notes = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/笔记总览.base`));
 	if (notes instanceof TFile) {
 		const t = await p.app.vault.read(notes);

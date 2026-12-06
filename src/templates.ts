@@ -240,8 +240,7 @@ export function homeBases(settings: FlowKitSettings): Record<string, string> {
 			...table("已完成", [`note["${st}"].contains("Done")`], ["file.name", "完成时间", "关联领域"], "完成时间"),
 			...table("全部项目", [], ["file.name", st, "关联领域", "计划结束"]),
 		].join("\n") + "\n",
-		"笔记总览.base": notesOverviewBase(settings),
-		"信息总览.base": infoOverviewBase(settings),
+		"总览.base": overviewBase(settings),
 	};
 }
 
@@ -288,6 +287,40 @@ export function notesOverviewBase(settings: FlowKitSettings): string {
 		"    sort:",
 		"      - property: file.name",
 		"        direction: DESC",
+	].join("\n") + "\n";
+}
+
+/** 主页/总览: your own notes (全部 / 想法 / 日记 / 交易复盘) and collected material (资料, by source) in one table */
+export function overviewBase(settings: FlowKitSettings): string {
+	const tp = settings.typeProperty;
+	const isNote = `note["${tp}"].contains("${kindValue(settings, "Note")}")`;
+	const isInfo = `note["${tp}"].contains("${kindValue(settings, "Info")}")`;
+	const isPeriodic = PERIODIC_NAMES.map((n) => `file.name.contains("${n}")`);
+	const q = (f: string) => (f.startsWith("!") ? `'${f}'` : f);
+	const view = (name: string, filters: string[], order: string[], sort: string, extra: string[] = [], or = false) => [
+		"  - type: table",
+		`    name: ${name}`,
+		...(filters.length ? ["    filters:", `      ${or ? "or" : "and"}:`, ...filters.map((f) => `        - ${q(f)}`)] : []),
+		"    order:",
+		...order.map((o) => `      - ${o}`),
+		"    sort:",
+		`      - property: ${sort}`,
+		"        direction: DESC",
+		...extra,
+	];
+	return [
+		"filters:",
+		"  and:",
+		`    - '!file.inFolder("${settings.dirs.tool}")'`,
+		"    - or:",
+		`        - ${isNote}`,
+		`        - ${isInfo}`,
+		"views:",
+		...view("最近", [], ["file.name", "file.folder", "file.mtime"], "file.mtime"),
+		...view("想法", [isNote, ...isPeriodic.map((x) => `!${x}`), `!file.name.contains("交易复盘")`], ["file.name", "关联领域", "file.mtime"], "file.name"),
+		...view("日记", isPeriodic, ["file.name", "file.mtime"], "file.name", [], true),
+		...view("交易复盘", ['note["复盘类型"] == "交易"', 'file.name.contains("交易复盘")'], ["file.name", "盈亏", "仓位", "情绪", "犯错"], "file.name", [], true),
+		...view("资料", [isInfo], ["file.name", "来源", "file.folder", "file.ctime"], "file.ctime", ["    groupBy:", "      property: 来源", "      direction: ASC"]),
 	].join("\n") + "\n";
 }
 
