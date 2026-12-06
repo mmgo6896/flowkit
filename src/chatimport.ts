@@ -217,9 +217,10 @@ function relatedFor(p: FlowKitPlugin, source: string): string[] {
 }
 
 
-/* the chat lives between two hidden comments, so a re-import replaces only that part */
-const CHAT_START = "%% 聊天记录开始 · 重新导入只更新这两行之间 %%";
-const CHAT_END = "%% 聊天记录结束 %%";
+/* markers written by 2.12.0; no longer used, removed when a note is updated */
+const OLD_START = "%% 聊天记录开始 · 重新导入只更新这两行之间 %%";
+const OLD_END = "%% 聊天记录结束 %%";
+const DAY_LINE = /^#{1,6}[ \t]+\d{1,2}月\d{1,2}日[ \t]+周[日一二三四五六][ \t]*$/;
 
 /** an empty "### 标题\n\n- " section (摘要 / 我的想法 never filled in) */
 function dropEmptySection(doc: string, heading: string): string {
@@ -227,28 +228,45 @@ function dropEmptySection(doc: string, heading: string): string {
 }
 
 /**
- * Put the chat into a note: between the markers when present; else in place of an old 原文 section
- * (dropping the empty 摘要 / 我的想法 placeholders); else right after the properties.
+ * Put the chat into a note. The chat is recognised by its shape: from the first day line
+ * ("#### 12月6日 周日") or chat card to the last chat card. Only that part is replaced, so
+ * anything written above or below it stays. Older notes: the 原文 section, or the 2.12 markers.
  */
 export function placeChat(doc: string, body: string): string {
-	const block = `${CHAT_START}\n\n${body.trim()}\n\n${CHAT_END}`;
-	const a = doc.indexOf(CHAT_START);
-	const b = doc.indexOf(CHAT_END);
-	if (a >= 0 && b > a) return doc.slice(0, a) + block + doc.slice(b + CHAT_END.length);
+	const chat = body.trim();
+	const tidy = (d: string) => d.replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "\n");
+	// 2.12 markers
+	const a = doc.indexOf(OLD_START);
+	const b = doc.indexOf(OLD_END);
+	if (a >= 0 && b > a) return tidy(doc.slice(0, a) + chat + doc.slice(b + OLD_END.length));
 	let d = dropEmptySection(dropEmptySection(doc, "摘要"), "我的想法");
+	// old 原文 section
 	const m = d.match(/^(#{1,6})[ \t]*原文[ \t]*$/m);
 	if (m && m.index !== undefined) {
 		const start = m.index;
 		const rest = d.slice(start + m[0].length);
 		const next = rest.match(new RegExp(`^#{1,${m[1].length}}[ \\t]+\\S`, "m"));
 		const end = next && next.index !== undefined ? start + m[0].length + next.index : d.length;
-		d = `${d.slice(0, start)}${block}\n\n${d.slice(end).replace(/^\n+/, "")}`;
-	} else {
-		const fmEnd = d.match(/^---\n[\s\S]*?\n---\n?/);
-		const at = fmEnd ? fmEnd[0].length : 0;
-		d = `${d.slice(0, at)}\n${block}\n\n${d.slice(at).replace(/^\n+/, "")}`;
+		return tidy(`${d.slice(0, start)}${chat}\n\n${d.slice(end).replace(/^\n+/, "")}`);
 	}
-	return d.replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "\n");
+	// the chat itself: first day line / card … last card
+	const lines = d.split("\n");
+	const fmEnd = (() => {
+		if (lines[0] !== "---") return 0;
+		const i = lines.indexOf("---", 1);
+		return i > 0 ? i + 1 : 0;
+	})();
+	let first = -1;
+	let last = -1;
+	for (let i = fmEnd; i < lines.length; i++) {
+		const l = lines[i];
+		const isChat = DAY_LINE.test(l) || /^>/.test(l);
+		if (first < 0 && (DAY_LINE.test(l) || /^> ?\[!chat/.test(l))) first = i;
+		if (first >= 0 && isChat) last = i;
+	}
+	if (first >= 0) return tidy([...lines.slice(0, first), chat, ...lines.slice(last + 1)].join("\n"));
+	// new note: right after the properties
+	return tidy([...lines.slice(0, fmEnd), "", chat, "", ...lines.slice(fmEnd)].join("\n"));
 }
 
 /** every message ever imported for a thread is kept here, so importing one more page never loses older ones */
