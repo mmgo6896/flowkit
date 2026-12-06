@@ -108,7 +108,7 @@ export async function addHealthBlock(p: FlowKitPlugin): Promise<boolean> {
 		if (!t.includes("```flowkit-health")) {
 			const block = "```flowkit-health\n```\n\n";
 			const fmEnd = t.match(/^---\n[\s\S]*?\n---\n?/)?.[0] ?? "";
-			await p.app.vault.modify(page, `${fmEnd}${block}${t.slice(fmEnd.length).replace(/^\n+/, "")}`);
+			await p.app.vault.modify(page, `${fmEnd || "\n"}${block}${t.slice(fmEnd.length).replace(/^\n+/, "")}`);
 			added = true;
 		}
 	}

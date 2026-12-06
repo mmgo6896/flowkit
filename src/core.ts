@@ -273,6 +273,27 @@ export async function tidyAreaPage(p: FlowKitPlugin, f: TFile, areas = new Set(a
 	return true;
 }
 
+/**
+ * Area and source pages that begin with a ```code``` block get an empty first line: Obsidian puts
+ * the cursor on line 1, and a cursor inside the block shows it as code instead of the table.
+ */
+export async function leadingLine(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("leading-line")) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path)) continue;
+		if (fileKind(p.app, s, f) !== "Area" && !isSourceByPlace(p.app, s, f)) continue;
+		const t = await p.app.vault.read(f);
+		if (!t.startsWith("```")) continue;
+		await p.app.vault.modify(f, `\n${t}`);
+		n++;
+	}
+	(s.done ??= []).push("leading-line");
+	await p.saveSettings();
+	return n;
+}
+
 export async function tidyAreaPages(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("tidy-area-pages")) return 0;

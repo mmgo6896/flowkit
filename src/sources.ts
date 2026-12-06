@@ -54,7 +54,7 @@ export function sourcePageContent(p: FlowKitPlugin, name: string, body = "", pat
 	const parts = path.split("/");
 	const placed = parts.length === 3 && parts[1] === name;
 	return [
-		...(placed ? [] : ["---", `${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, SOURCE_KIND)}`, "---", ""]),
+		...(placed ? [""] : ["---", `${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, SOURCE_KIND)}`, "---", ""]),
 		sourceBlock(),
 		body ? `### 原始目录\n\n${body.trim()}\n` : "",
 	].join("\n");

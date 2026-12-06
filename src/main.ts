@@ -11,7 +11,7 @@ import { fileKind, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -131,6 +131,7 @@ export default class FlowKitPlugin extends Plugin {
 			await sourceDateColumns(this).catch(() => 0);
 			await tidyAreaPages(this).catch(() => 0);
 			if (await addHealthBlock(this).catch(() => false)) new Notice("FlowKit：健康页加上了最近 30 天的身体数据", 6000);
+			await leadingLine(this).catch(() => 0);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
 			if (leanM) new Notice(`FlowKit：${leanM} 篇去掉了重复的属性，只留 来源 · 日期 · 链接`, 7000);
 			if (lean) new Notice(`FlowKit：${lean} 个来源页去掉了用不到的属性（文件夹已经说明它是来源、属于哪个领域）`, 7000);
@@ -183,16 +184,27 @@ export default class FlowKitPlugin extends Plugin {
 			startChatWatch(this);
 			// area and source pages are just their tables: open them in reading view, so the cursor
 			// does not land inside the ```base code and show it as source
+			const isTablePage = (f: TFile | null) =>
+				!!f && f.extension === "md" && (fileKind(this.app, this.settings, f) === "Area" || isSourceByPlace(this.app, this.settings, f));
+			const toReading = (view: MarkdownView) => {
+				if (!isTablePage(view.file) || view.getMode() === "preview") return;
+				const st = view.leaf.getViewState();
+				void view.leaf.setViewState({ ...st, state: { ...(st.state ?? {}), mode: "preview" } });
+			};
 			this.registerEvent(
 				this.app.workspace.on("file-open", (f) => {
-					if (!(f instanceof TFile) || f.extension !== "md") return;
-					if (fileKind(this.app, this.settings, f) !== "Area" && !isSourceByPlace(this.app, this.settings, f)) return;
-					const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-					if (!view || view.file !== f || view.getMode() === "preview") return;
-					const st = view.leaf.getViewState();
-					void view.leaf.setViewState({ ...st, state: { ...(st.state ?? {}), mode: "preview" } });
+					if (!(f instanceof TFile) || !isTablePage(f)) return;
+					// the view gets its file a moment after the event
+					window.setTimeout(() => {
+						this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
+							const v = leaf.view as MarkdownView;
+							if (v.file === f && leaf === this.app.workspace.getMostRecentLeaf()) toReading(v);
+						});
+					}, 80);
 				}),
 			);
+			// tabs restored from last time
+			this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => toReading(leaf.view as MarkdownView));
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
 			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);
 			if (n) new Notice(`FlowKit 补齐了 ${n} 个缺失的模板 / 总览文件`);
