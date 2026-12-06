@@ -3,7 +3,7 @@ import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normali
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
-import { PROJECT_TYPE_TEMPLATES, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, folderBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -1279,6 +1279,23 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 		const front = fm(p.app, f);
 		if ("愿景" in front && (front["愿景"] == null || front["愿景"] === "")) await p.app.fileManager.processFrontMatter(f, (x) => delete x["愿景"]);
 	}
+
+	// area pages: projects are gone — the generated "进行中的项目" table becomes "这个领域里的内容"
+	const PROJECT_BLOCK = /### 进行中的项目\n+```base\n(?:(?!```)[\s\S])*?contains\("Project"\)[\s\S]*?\n```\n?/;
+	let swapped = 0;
+	const areaTplFile = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Area"));
+	for (const f of [...filesOfKind(p, ["Area"]), ...(areaTplFile instanceof TFile ? [areaTplFile] : [])]) {
+		const t = await p.app.vault.read(f);
+		if (!PROJECT_BLOCK.test(t)) continue;
+		await p.app.vault.modify(f, t.replace(PROJECT_BLOCK, folderBase().join("\n")));
+		if (f !== areaTplFile) swapped++;
+	}
+	const noteTpl = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, "Note"));
+	if (noteTpl instanceof TFile) {
+		const t = await p.app.vault.read(noteTpl);
+		if (/^关联项目:[ \t]*$/m.test(t)) await p.app.vault.modify(noteTpl, t.replace(/^关联项目:[ \t]*\n/m, ""));
+	}
+	if (swapped) msgs.push(`${swapped} 个领域页的「进行中的项目」换成了「这个领域里的内容」`);
 
 	// area pages: drop the untouched "长期标准" prompt
 	let cleaned = 0;
