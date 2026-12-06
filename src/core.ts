@@ -1233,7 +1233,10 @@ export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
  * without a heading) by the single combined one. Text the user wrote is left alone.
  */
 export function mergeAreaTables(t: string, block: string): string {
-	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) return t;
+	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) {
+		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
+		return t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, "");
+	}
 	const GEN = /(?:^###[^\n]*\n+)?```base\n(?:(?!```)[\s\S])*?this\.file(?:(?!```)[\s\S])*?```[ \t]*\n?/gm;
 	let first = true;
 	const out = t.replace(GEN, () => {
@@ -1312,7 +1315,7 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 		const t = await p.app.vault.read(noteTpl);
 		if (/^关联项目:[ \t]*$/m.test(t)) await p.app.vault.modify(noteTpl, t.replace(/^关联项目:[ \t]*\n/m, ""));
 	}
-	if (merged) msgs.push(`${merged} 个领域页的几张表合成了一张「这个领域的内容」`);
+	if (merged) msgs.push(`${merged} 个领域页的表格已更新`);
 
 	// area pages: drop the untouched "长期标准" prompt
 	let cleaned = 0;

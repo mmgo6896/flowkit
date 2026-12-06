@@ -46,8 +46,6 @@ export function areaInfoBase(settings: FlowKitSettings): string[] {
 /** the one table on an area page: what lives in its folder plus anything that points at it, listed once */
 export function areaBase(settings: FlowKitSettings): string[] {
 	return [
-		"### 这个领域的内容",
-		"",
 		"```base",
 		"filters:",
 		"  and:",
