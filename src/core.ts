@@ -242,6 +242,47 @@ export async function tidyDateNames(p: FlowKitPlugin): Promise<number> {
 	return n;
 }
 
+/**
+ * A page inside an area folder (食品、日用品/微波炉.md): drop what the folder already says —
+ * 类型, 关联 / 关联领域 pointing only at this area — and empty 来源 / 日期 / 链接 / 创建日期.
+ * Pages in a source folder keep an empty 链接 (it is there to be filled in).
+ */
+export async function tidyAreaPage(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames(p))): Promise<boolean> {
+	const s = p.settings;
+	if (s.layout !== "area-folders" || s.dirs.area !== "" || f.extension !== "md" || isExcluded(s, f.path)) return false;
+	const parts = f.path.split("/");
+	const area = parts.length > 1 && areas.has(parts[0]) ? parts[0] : null;
+	if (!area || (parts.length === 2 && f.basename === area) || isSourceByPlace(p.app, s, f)) return false;
+	const front = p.app.metadataCache.getFileCache(f)?.frontmatter;
+	if (!front) return false;
+	const blank = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.every((x) => x == null || x === ""));
+	const linkName = (v: string) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
+	const drop: string[] = [];
+	for (const k of [s.typeProperty, "类型", "FLO.W"]) {
+		if (k in front && asArray(front[k]).every((v) => ["Note", "Info", null].includes(kindFromValue(v)))) drop.push(k);
+	}
+	for (const k of ["关联", "关联领域"]) {
+		if (k in front && asArray(front[k]).map(linkName).filter(Boolean).every((r) => r === area)) drop.push(k);
+	}
+	const inSource = parts.length > 2;
+	for (const k of ["来源", "日期", "创建日期", ...(inSource ? [] : ["链接"])]) if (k in front && blank(front[k])) drop.push(k);
+	if (!drop.length) return false;
+	await p.app.fileManager.processFrontMatter(f, (x) => [...new Set(drop)].forEach((k) => delete x[k]));
+	await p.app.vault.process(f, (x) => x.replace(/^---\n---\n?/, "").replace(/^\n+/, ""));
+	return true;
+}
+
+export async function tidyAreaPages(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("tidy-area-pages")) return 0;
+	const areas = new Set(areaNames(p));
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) if (await tidyAreaPage(p, f, areas).catch(() => false)) n++;
+	(s.done ??= []).push("tidy-area-pages");
+	await p.saveSettings();
+	return n;
+}
+
 export async function plainNotes(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("plain-notes")) return 0;
@@ -407,6 +448,7 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 		}
 	});
 	if (o.kind === "Area") await addAreaToTopDesign(p, file.basename);
+	else window.setTimeout(() => void tidyAreaPage(p, file).catch(() => {}), 600);
 	if (o.open !== false) await p.app.workspace.getLeaf("tab").openFile(file);
 	return file;
 }
