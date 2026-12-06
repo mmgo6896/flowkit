@@ -139,16 +139,16 @@ export default class FlowKitPlugin extends Plugin {
 			await migrateChatArchive(this).catch(() => 0);
 			await renameTypeProperty(this).catch((e) => console.error("FlowKit rename type", e));
 			// one-time: imported chats get the new layout (rebuilt from the hidden archive; 摘要 / 我的想法 untouched)
-			if (!(this.settings.done ?? []).includes("chat-layout-2")) {
+			if (!(this.settings.done ?? []).includes("chat-images-local")) {
 				await this.cacheReady();
 				let n = 0;
 				for (const f of this.app.vault.getMarkdownFiles()) {
 					if (!this.app.metadataCache.getFileCache(f)?.frontmatter?.["帖子ID"]) continue;
 					if (await rerenderChat(this, f).catch(() => false)) n++;
 				}
-				(this.settings.done ??= []).push("chat-layout-2");
+				(this.settings.done ??= []).push("chat-layout-2", "chat-images-local");
 				await this.saveSettings();
-				if (n) new Notice(`FlowKit：${n} 篇聊天换成了新排版`, 6000);
+				if (n) new Notice(`FlowKit：${n} 篇聊天换成了新排版，图片已存到本地`, 6000);
 			}
 			startChatWatch(this);
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
@@ -306,7 +306,7 @@ export default class FlowKitPlugin extends Plugin {
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
 		this.addCommand({
 			id: "rerender-chat",
-			name: "重新排版这篇聊天（按存档重建原文）",
+			name: "重新排版这篇聊天（按存档重建原文，图片存到本地）",
 			callback: async () => {
 				const f = this.app.workspace.getActiveFile();
 				if (!f) return void new Notice("先打开一篇导入的聊天");

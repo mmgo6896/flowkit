@@ -1,3 +1,4 @@
+import { isRemote, mapLimit, saveImage } from "./localimages";
 import { kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { areaNames } from "./core";
@@ -182,6 +183,7 @@ export async function rerenderChat(p: FlowKitPlugin, f: TFile): Promise<boolean>
 		deleted: d.deleted ?? [],
 		reported: d.reported ?? null,
 	};
+	await localizeThread(p, t);
 	const body = threadMarkdown(t);
 	let changed = false;
 	await p.app.vault.process(f, (doc) => {
@@ -273,6 +275,41 @@ export async function migrateChatArchive(p: FlowKitPlugin): Promise<number> {
 	return n;
 }
 
+function archiveData(t: ChatThread): string {
+	return JSON.stringify(
+		{ postId: t.postId, author: t.author, title: t.title, link: t.link, reported: t.reported, deleted: t.deleted, messages: t.messages.map((m) => ({ ...m, at: m.at.toISOString() })) },
+		null,
+		1,
+	);
+}
+
+/**
+ * Download every picture of the thread that is still a link into 工具/附件 (Mistery-1128-1211.jpg),
+ * then save the archive so the same picture is never fetched twice. Returns how many were saved / failed.
+ */
+export async function localizeThread(p: FlowKitPlugin, t: ChatThread): Promise<{ saved: number; failed: number }> {
+	const jobs: { m: ChatMsg; i: number; name: string }[] = [];
+	const who = t.author || "聊天";
+	for (const m of t.messages) {
+		const remote = m.images.map((u, i) => ({ u, i })).filter((x) => isRemote(x.u));
+		remote.forEach((x, k) => jobs.push({ m, i: x.i, name: `${who}-${m.at.format("MMDD-HHmm")}${m.images.length > 1 ? `-${k + 1}` : ""}` }));
+	}
+	if (!jobs.length) return { saved: 0, failed: 0 };
+	const note = jobs.length > 8 ? new Notice(`正在把 ${jobs.length} 张图片存到本地…`, 0) : null;
+	let saved = 0;
+	let failed = 0;
+	await mapLimit(jobs, 4, async (j) => {
+		const path = await saveImage(p, j.m.images[j.i], j.name);
+		if (path) {
+			j.m.images[j.i] = path;
+			saved++;
+		} else failed++;
+	});
+	note?.hide();
+	await writeArchive(p, t.postId, archiveData(t));
+	return { saved, failed };
+}
+
 async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
 	const tz = t.at.utcOffset();
 	const d = await readArchive(p, t.postId);
@@ -282,17 +319,17 @@ async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
 	const byId = new Map<string, ChatMsg>();
 	for (const m of saved) byId.set(m.id, { ...m, at: moment(m.at).utcOffset(tz) });
 	const before = byId.size;
-	for (const m of t.messages) byId.set(m.id, m);
+	for (const m of t.messages) {
+		const prev = byId.get(m.id);
+		// pictures already downloaded stay local; a new import only brings links again
+		if (prev && prev.images.some((u) => !isRemote(u))) byId.set(m.id, { ...m, images: prev.images });
+		else byId.set(m.id, m);
+	}
 	t.added = byId.size - before;
 	t.deleted = [...new Set([...savedDeleted, ...t.deleted])].filter((id) => !byId.has(id));
 	t.reported = Math.max(t.reported ?? 0, savedReported ?? 0) || null;
 	t.messages = [...byId.values()].sort((a, b) => a.at.valueOf() - b.at.valueOf());
-	const data = JSON.stringify(
-		{ postId: t.postId, author: t.author, title: t.title, link: t.link, reported: t.reported, deleted: t.deleted, messages: t.messages.map((m) => ({ ...m, at: m.at.toISOString() })) },
-		null,
-		1,
-	);
-	await writeArchive(p, t.postId, data);
+	await writeArchive(p, t.postId, archiveData(t));
 	const legacy = p.app.vault.getAbstractFileByPath(`${legacyArchiveDir(p)}/${t.postId}.json`);
 	if (legacy instanceof TFile) await p.app.fileManager.trashFile(legacy);
 }
@@ -301,6 +338,8 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 	const files: TFile[] = [];
 	for (const t of threads) {
 		await mergeArchive(p, t);
+		const pics = await localizeThread(p, t);
+		if (pics.failed) new Notice(`有 ${pics.failed} 张图片没下载下来，先保留为链接，下次导入会再试`, 8000);
 		const author = t.author || "Substack";
 		await ensureSource(p, author);
 		const body = threadMarkdown(t);

@@ -41,7 +41,7 @@ export function setIcon(el: HTMLElement, name: string) {
 	el.appendChild(svg);
 }
 
-export class Notice { noticeEl = document.createElement("div"); constructor(m: string) { console.log("[Notice]", m); } }
+export class Notice { noticeEl = document.createElement("div"); constructor(m: string) { console.log("[Notice]", m); } hide() {} setMessage(_m: string) { return this; } }
 export function normalizePath(p: string) { return p.replace(/\/+/g, "/").replace(/^\/|\/$/g, ""); }
 
 export class TAbstractFile { path = ""; name = ""; }
@@ -121,3 +121,6 @@ export class WorkspaceLeaf {}
 export type CachedMetadata = any;
 export type Editor = any;
 export const Platform = { isDesktopApp: true, isMobile: false };
+export let requestUrlImpl: (o: any) => Promise<any> = async () => ({ status: 404, headers: {}, arrayBuffer: new ArrayBuffer(0) });
+export function setRequestUrl(fn: (o: any) => Promise<any>) { requestUrlImpl = fn; }
+export async function requestUrl(o: any) { return requestUrlImpl(o); }

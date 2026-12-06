@@ -1,3 +1,4 @@
+import { localizeMarkdown } from "./localimages";
 import { nestReplies, renderThread, RMsg } from "./chatrender";
 import { Editor, MarkdownView, Notice } from "obsidian";
 import { moment, Moment } from "./moment";
@@ -393,4 +394,15 @@ export function cleanCurrent(p: FlowKitPlugin, editor: Editor, view: MarkdownVie
 		}), 300);
 	}
 	new Notice("已整理：去掉点赞数和按钮文字，时间换成日期，回复排成引用块");
+	// pictures: keep a local copy so they survive deleted posts / no network
+	if (f) {
+		const prefix = author || f.basename.split(/\s*[·・]\s*/)[0] || "图片";
+		window.setTimeout(async () => {
+			const doc = editor.getValue();
+			if (!/!\[[^\]]*\]\(https?:\/\//.test(doc)) return;
+			const r = await localizeMarkdown(p, doc, prefix);
+			if (r.saved && editor.getValue() === doc) editor.setValue(r.text);
+			if (r.saved || r.failed) new Notice(`图片：${r.saved} 张存到本地${r.failed ? `，${r.failed} 张没下载下来` : ""}`);
+		}, 400);
+	}
 }

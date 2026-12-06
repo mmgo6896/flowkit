@@ -1,3 +1,4 @@
+import { imageMd } from "./localimages";
 import { Moment } from "./moment";
 
 /**
@@ -50,7 +51,7 @@ function quote(lines: string[], depth: number): string[] {
 	return lines.flatMap((block) => block.split("\n")).map((l) => (l ? `${q}${l}` : q.trimEnd()));
 }
 
-const img = (u: string) => `![|360](${u})`;
+const img = (u: string) => imageMd(u);
 
 /**
  * One card: a burst from one person. Each message starts with its time (*12:13*), which the CSS puts
