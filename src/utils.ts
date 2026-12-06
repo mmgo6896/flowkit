@@ -1,7 +1,7 @@
 import { App, TFile, TFolder, normalizePath, CachedMetadata } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type { FlowKitSettings, ObjectKind } from "./settings";
-import { OBJECT_KINDS } from "./settings";
+import { OBJECT_KINDS , kindFromValue } from "./settings";
 
 export const DAY = 86_400_000;
 
@@ -77,10 +77,11 @@ export function fm(app: App, file: TFile): Record<string, any> {
 }
 
 export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null | undefined): ObjectKind | null {
-	const raw = asArray(cache?.frontmatter?.[settings.typeProperty]);
+	const front = cache?.frontmatter;
+	const raw = asArray(front?.[settings.typeProperty] ?? front?.["类型"] ?? front?.["FLO.W"]);
 	for (let i = raw.length - 1; i >= 0; i--) {
-		const k = raw[i] as ObjectKind;
-		if (OBJECT_KINDS.includes(k)) return k;
+		const k = kindFromValue(raw[i]) as ObjectKind | null;
+		if (k && OBJECT_KINDS.includes(k)) return k;
 	}
 	return null;
 }

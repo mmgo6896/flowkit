@@ -164,7 +164,7 @@ export const DEFAULT_ROUTE_GROUPS: RouteGroup[] = [
 export const DEFAULT_SETTINGS: FlowKitSettings = {
 	version: 5,
 	health: DEFAULT_HEALTH,
-	typeProperty: "FLO.W",
+	typeProperty: "类型",
 	statusProperty: "Status",
 	dirs: {
 		home: "主页",
@@ -302,4 +302,19 @@ export function migrateSettings(s: FlowKitSettings): boolean {
 		changed = true;
 	}
 	return changed;
+}
+
+
+/** what is written in the 类型 property for each kind (the old "FLO.W" property used the English names) */
+export const KIND_VALUE_CN: Record<string, string> = { Area: "领域", Info: "资料", Source: "来源", Note: "笔记", Task: "任务", Project: "项目" };
+const KIND_FROM_VALUE: Record<string, string> = Object.fromEntries([
+	...Object.keys(KIND_VALUE_CN).map((k) => [k, k]),
+	...Object.entries(KIND_VALUE_CN).map(([k, v]) => [v, k]),
+]);
+export function kindValue(s: { typeProperty: string }, kind: string): string {
+	return s.typeProperty === "FLO.W" ? kind : KIND_VALUE_CN[kind] ?? kind;
+}
+/** "资料" / "Info" → "Info" */
+export function kindFromValue(v: unknown): string | null {
+	return KIND_FROM_VALUE[String(v ?? "").trim()] ?? null;
 }

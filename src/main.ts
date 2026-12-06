@@ -1,3 +1,4 @@
+import { renameTypeProperty } from "./typerename";
 import { migrateChatArchive } from "./chatimport";
 import { DropProjectsModal } from "./dropprojects";
 import { AreaFoldersModal, planRepair, RepairModal } from "./areafolders";
@@ -105,6 +106,7 @@ export default class FlowKitPlugin extends Plugin {
 			await this.todos.build();
 			addExplorerButton(this);
 			await migrateChatArchive(this).catch(() => 0);
+			await renameTypeProperty(this).catch((e) => console.error("FlowKit rename type", e));
 			startChatWatch(this);
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
 			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);

@@ -1,9 +1,10 @@
 import type { FlowKitSettings, ObjectKind } from "./settings";
+import { kindValue } from "./settings";
 
 /* ---------- object templates ---------- */
 
 function front(settings: FlowKitSettings, kind: ObjectKind, fields: string[]): string[] {
-	return ["---", `${settings.typeProperty}:`, `  - ${kind}`, ...fields, "---"];
+	return ["---", `${settings.typeProperty}:`, `  - ${kindValue(settings, kind)}`, ...fields, "---"];
 }
 
 /** the info table on an area page: grouped by source (who wrote it) */
@@ -13,7 +14,7 @@ export function areaInfoBase(settings: FlowKitSettings): string[] {
 		"```base",
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("Info")`,
+		`    - note["${tp}"].contains("${kindValue(settings, "Info")}")`,
 		"    - or:",
 		"        - note[\"关联\"].contains(this.file.asLink())",
 		"        - note[\"关联\"] == this.file.asLink()",
@@ -91,7 +92,7 @@ export function relatedBase(settings: FlowKitSettings, kind: "Task" | "Project" 
 		"```base",
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("${kind}")`,
+		`    - note["${tp}"].contains("${kindValue(settings, kind)}")`,
 		"    - or:",
 		`        - note["${relField}"].contains(this.file.asLink())`,
 		`        - note["${relField}"] == this.file.asLink()`,
@@ -187,12 +188,12 @@ export const PROJECT_TYPE_TEMPLATES: Record<string, string[]> = {
 /* ---------- periodic templates ---------- */
 
 function periodicFront(settings: FlowKitSettings): string[] {
-	return ["---", `${settings.typeProperty}:`, "  - Note", "关联领域:", "关联项目:", "---", ""];
+	return ["---", `${settings.typeProperty}:`, `  - ${kindValue(settings, "Note")}`, "关联领域:", "关联项目:", "---", ""];
 }
 
 export function defaultPeriodicTemplate(settings: FlowKitSettings, period: "day" | "week" | "month" | "quarter" | "year"): string {
 	const f = period === "day"
-		? ["---", `${settings.typeProperty}:`, "  - Note", ...settings.health.map((h) => `${h.key}:`), "---", ""]
+		? ["---", `${settings.typeProperty}:`, `  - ${kindValue(settings, "Note")}`, ...settings.health.map((h) => `${h.key}:`), "---", ""]
 		: periodicFront(settings);
 	const bodies: Record<typeof period, string[]> = {
 		day: ["### 今天最重要的三件事", "", "- [ ] ", "- [ ] ", "- [ ] ", "", settings.capture.sectionHeading, "", "", "### 晚间回顾", "", "- 今天的收获：", "- 明天的第一步：", ""],
@@ -213,7 +214,7 @@ export function projectsOverviewBase(settings: FlowKitSettings): string {
 export function homeBases(settings: FlowKitSettings): Record<string, string> {
 	const tp = settings.typeProperty;
 	const st = settings.statusProperty;
-	const kindFilter = (k: string) => `    - note["${tp}"].contains("${k}")`;
+	const kindFilter = (k: string) => `    - note["${tp}"].contains("${kindValue(settings, k)}")`;
 	const table = (name: string, filters: string[], order: string[], sort = "file.mtime") =>
 		[
 			"  - type: table",
@@ -266,7 +267,7 @@ export function notesOverviewBase(settings: FlowKitSettings): string {
 	return [
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("Note")`,
+		`    - note["${tp}"].contains("${kindValue(settings, "Note")}")`,
 		`    - '!file.inFolder("${settings.dirs.tool}")'`,
 		"views:",
 		...view("全部（按时间）", []),
@@ -308,7 +309,7 @@ export function infoOverviewBase(settings: FlowKitSettings): string {
 	return [
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("Info")`,
+		`    - note["${tp}"].contains("${kindValue(settings, "Info")}")`,
 		`    - '!file.inFolder("${settings.dirs.tool}")'`,
 		"views:",
 		...view("最近收藏", undefined, "file.ctime", "DESC"),
@@ -351,7 +352,7 @@ export function legacyTopDesignContent(settings: FlowKitSettings): string {
 		"```base",
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("Area")`,
+		`    - note["${tp}"].contains("${kindValue(settings, "Area")}")`,
 		"views:",
 		"  - type: table",
 		"    name: 领域与愿景",
@@ -368,7 +369,7 @@ export function legacyTopDesignContent(settings: FlowKitSettings): string {
 		"```base",
 		"filters:",
 		"  and:",
-		`    - note["${tp}"].contains("Project")`,
+		`    - note["${tp}"].contains("${kindValue(settings, "Project")}")`,
 		`    - '!note["${st}"].contains("Done")'`,
 		"views:",
 		"  - type: table",

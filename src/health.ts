@@ -1,3 +1,4 @@
+import { kindValue } from "./settings";
 import { Modal, Notice, TFile, TFolder, normalizePath, setIcon } from "obsidian";
 import { moment } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -205,7 +206,7 @@ async function convertTasks(p: FlowKitPlugin, plan: TaskPlan[]) {
 		try {
 			if (x.keepAsNote) {
 				await p.app.fileManager.processFrontMatter(x.file, (f) => {
-					f[s.typeProperty] = ["Note"];
+					f[s.typeProperty] = [kindValue(s, "Note")];
 					delete f[s.statusProperty];
 				});
 				await ensureFolder(p.app, s.dirs.note);

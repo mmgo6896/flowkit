@@ -1,3 +1,4 @@
+import { kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { areaNames } from "./core";
 import { App, Modal, Notice, Setting, TFile, TFolder } from "obsidian";
@@ -312,7 +313,7 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		const yaml = [
 			"---",
 			`${p.settings.typeProperty}:`,
-			"  - Info",
+			`  - ${kindValue(p.settings, "Info")}`,
 			"来源:",
 			`  - "[[${author}]]"`,
 			...(rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : ["关联:"]),

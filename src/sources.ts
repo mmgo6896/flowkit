@@ -1,3 +1,4 @@
+import { kindFromValue, kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { FuzzySuggestModal, TFile, TFolder, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
@@ -7,7 +8,8 @@ import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensur
 export const SOURCE_KIND = "Source";
 
 export function isSourcePage(p: FlowKitPlugin, f: TFile): boolean {
-	return asArray(fm(p.app, f)[p.settings.typeProperty]).includes(SOURCE_KIND);
+	const front = fm(p.app, f);
+	return asArray(front[p.settings.typeProperty] ?? front["类型"] ?? front["FLO.W"]).some((v) => kindFromValue(v) === SOURCE_KIND);
 }
 
 export function sourcePages(p: FlowKitPlugin): TFile[] {
@@ -48,7 +50,7 @@ export function sourcePageContent(p: FlowKitPlugin, name: string, body = ""): st
 	return [
 		"---",
 		`${p.settings.typeProperty}:`,
-		`  - ${SOURCE_KIND}`,
+		`  - ${kindValue(p.settings, SOURCE_KIND)}`,
 		"简介:",
 		"链接:",
 		"关联:",
@@ -73,7 +75,7 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 	const at = p.app.vault.getAbstractFileByPath(path);
 	if (at instanceof TFile) {
 		// a page with that name exists but is not marked as a source: mark it
-		await p.app.fileManager.processFrontMatter(at, (f) => (f[p.settings.typeProperty] = [SOURCE_KIND]));
+		await p.app.fileManager.processFrontMatter(at, (f) => (f[p.settings.typeProperty] = [kindValue(p.settings, SOURCE_KIND)]));
 		return at;
 	}
 	return writeFile(p.app, path, sourcePageContent(p, clean, body));

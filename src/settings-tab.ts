@@ -62,7 +62,7 @@ export class FlowKitSettingTab extends PluginSettingTab {
 		this.toggle(el, "自动导入下载的聊天", "书签「抓取聊天 → Obsidian」下载的 substack-chat-*.json 会被自动导入「信息」，导入后删除下载文件（所有消息另存一份在插件自己的隐藏目录里，不占文件列表）", () => s.chatWatch !== false, (v) => (s.chatWatch = v));
 		this.text(el, "下载文件夹", `留空 = ${defaultWatchDir() || "系统下载文件夹"}`, () => s.chatWatchDir ?? "", (v) => (s.chatWatchDir = v || undefined));
 		new Setting(el).setName("对象与属性").setHeading();
-		this.text(el, "类型属性名", "标记对象类型的 frontmatter 字段，值为 Task / Project / Note / Area / Info", () => s.typeProperty, (v) => (s.typeProperty = v || "FLO.W"));
+		this.text(el, "类型属性名", "标记笔记类型的属性，值为 领域 / 资料 / 来源 / 笔记", () => s.typeProperty, (v) => (s.typeProperty = v || "类型"));
 		this.text(el, "状态属性名", "任务 / 项目 / 信息使用的状态字段，值为 Doing / Todo / Done", () => s.statusProperty, (v) => (s.statusProperty = v || "Status"));
 		new Setting(el).setName("核心目录").setHeading();
 		const d = s.dirs;

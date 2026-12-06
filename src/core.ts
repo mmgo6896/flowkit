@@ -2,7 +2,7 @@ import { areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafo
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
-import { KIND_LABEL, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
+import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
 import { PROJECT_TYPE_TEMPLATES, areaBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
@@ -619,7 +619,7 @@ export function defaultTradeReviewTemplate(p: FlowKitPlugin): string {
 	return [
 		"---",
 		`${p.settings.typeProperty}:`,
-		"  - Note",
+		`  - ${kindValue(p.settings, "Note")}`,
 		"复盘类型: 交易",
 		'日期: "{{date}}"',
 		"盈亏:",
@@ -880,7 +880,7 @@ export async function flattenNotes(p: FlowKitPlugin, plan: FlattenPlan) {
 	for (const f of plan.toInfo) {
 		try {
 			await p.app.fileManager.processFrontMatter(f, (x) => {
-				x[s.typeProperty] = ["Info"];
+				x[s.typeProperty] = [kindValue(s, "Info")];
 				const rel = [...asArray(x["关联"]), ...asArray(x["关联领域"])];
 				if (rel.length) x["关联"] = [...new Set(rel)];
 				delete x["关联领域"];
