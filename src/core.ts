@@ -117,6 +117,24 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
  * Source pages inside their own folder lose what the folder already says (类型, 关联) and the empty
  * 简介 / 链接 and the "一句话写下…" placeholder. Filled-in values are kept.
  */
+export async function sourceDateColumns(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("source-date-columns")) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path) || !isSourceByPlace(p.app, s, f)) continue;
+		const t = await p.app.vault.read(f);
+		const next = dateColumns(t);
+		if (next !== t) {
+			await p.app.vault.modify(f, next);
+			n++;
+		}
+	}
+	(s.done ??= []).push("source-date-columns");
+	await p.saveSettings();
+	return n;
+}
+
 export async function leanSources(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("lean-sources")) return 0;
@@ -1454,10 +1472,24 @@ export async function dropOverview(p: FlowKitPlugin): Promise<string> {
 	return msgs.join("；");
 }
 
+/**
+ * FlowKit's tables on area and source pages: show and sort by 日期 (when it was posted) instead of
+ * the modified time (changes whenever anything touches the file) and the old 关联 column.
+ */
+export function dateColumns(t: string): string {
+	return t.replace(/```base\n(?:(?!```)[\s\S])*?this\.file(?:(?!```)[\s\S])*?```/g, (b) => {
+		if (!/name: (全部内容|按来源)/.test(b)) return b;
+		return b
+			.replace(/^(      - )file\.[mc]time$/gm, "$1日期")
+			.replace(/^      - 关联\n/gm, "")
+			.replace(/^(      - property: )(file\.[mc]time|file\.name)$/gm, "$1日期");
+	});
+}
+
 export function mergeAreaTables(t: string, block: string): string {
 	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) {
 		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
-		let out = t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, "");
+		let out = dateColumns(t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, ""));
 		if (!out.includes(SKIP_SOURCE_PAGES.trim())) out = out.replace(/^(    - '!file\.inFolder\("[^"]*"\)'\n)(    - or:\n        - file\.inFolder\(this\.file\.folder\))/m, `$1${SKIP_SOURCE_PAGES}\n$2`);
 		return out;
 	}

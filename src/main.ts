@@ -9,7 +9,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -123,6 +123,7 @@ export default class FlowKitPlugin extends Plugin {
 			const lean = await leanSources(this).catch(() => 0);
 			const leanM = await leanMaterial(this).catch(() => 0);
 			const renamed = await tidyDateNames(this).catch(() => 0);
+			await sourceDateColumns(this).catch(() => 0);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
 			if (leanM) new Notice(`FlowKit：${leanM} 篇去掉了重复的属性，只留 来源 · 日期 · 链接`, 7000);
 			if (lean) new Notice(`FlowKit：${lean} 个来源页去掉了用不到的属性（文件夹已经说明它是来源、属于哪个领域）`, 7000);
