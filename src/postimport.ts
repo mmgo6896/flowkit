@@ -6,6 +6,7 @@ import { areaOfSource, folderForMaterial } from "./areafolders";
 import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
 import { mapLimit, saveImage } from "./localimages";
+import { readArchive, writeArchive } from "./chatimport";
 import { areaNames } from "./core";
 import { renderThread, RMsg } from "./chatrender";
 
@@ -27,6 +28,8 @@ export interface PostExport {
 	complete: boolean;
 	comments: any[];
 	commentTotal: number;
+	/** the post exactly as exported, kept in the hidden archive */
+	raw: any;
 }
 
 export function parsePostExport(text: string, tz = 480): PostExport[] | null {
@@ -49,6 +52,7 @@ export function parsePostExport(text: string, tz = 480): PostExport[] | null {
 			complete: x.body_complete !== false,
 			comments: Array.isArray(x.comments) ? x.comments : [],
 			commentTotal: Number(x.comments_total ?? x.comment_count ?? 0),
+			raw: x,
 		}));
 }
 
@@ -250,11 +254,43 @@ export interface PostImportResult {
 	failedImages: number;
 }
 
+/**
+ * Keep the exported post in the plugin's hidden archive (next to the chats), as the raw material
+ * to fall back on. A later export adds comments it did not have before; a full article is never
+ * replaced by a paywall-cut one; comments deleted on Substack stay in the archive.
+ */
+function mergeComments(old: any[], now: any[]): any[] {
+	const byId = new Map<string, any>();
+	for (const c of old ?? []) byId.set(String(c.id), c);
+	for (const c of now ?? []) {
+		const prev = byId.get(String(c.id));
+		byId.set(String(c.id), prev ? { ...c, children: mergeComments(prev.children ?? [], c.children ?? []) } : c);
+	}
+	return [...byId.values()].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+}
+
+async function archivePost(p: FlowKitPlugin, post: PostExport): Promise<void> {
+	const key = `post-${post.id}`;
+	const old = await readArchive(p, key);
+	let data = post.raw;
+	if (old) {
+		const cut = post.raw.body_complete === false;
+		const keepBody = cut && (old.body_complete !== false || String(old.body_html ?? "").length > String(post.raw.body_html ?? "").length);
+		data = {
+			...post.raw,
+			...(keepBody ? { body_html: old.body_html, body_complete: old.body_complete } : {}),
+			comments: mergeComments(old.comments ?? [], post.raw.comments ?? []),
+		};
+	}
+	await writeArchive(p, key, JSON.stringify(data));
+}
+
 export async function importPosts(p: FlowKitPlugin, posts: PostExport[]): Promise<PostImportResult> {
 	const tz = p.settings.chatTz ?? 480;
 	const res: PostImportResult = { created: [], updated: [], failedImages: 0 };
 	// oldest first, so the newest note is the one opened afterwards
 	for (const post of [...posts].sort((a, b) => a.at.valueOf() - b.at.valueOf())) {
+		await archivePost(p, post).catch(() => {});
 		const c = commentsMarkdown(post.comments, tz);
 		const existing = findPost(p.app, post);
 		if (existing) {

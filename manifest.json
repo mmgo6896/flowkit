@@ -1,7 +1,7 @@
 {
   "id": "flowkit",
   "name": "FlowKit",
-  "version": "2.16.3",
+  "version": "2.16.4",
   "minAppVersion": "1.9.0",
   "description": "个人工作流插件：任务 / 项目 / 笔记 / 领域 / 信息对象，自动路由、速记、周期笔记、排期提醒、专注、打卡、报表与动作面板。",
   "author": "me",

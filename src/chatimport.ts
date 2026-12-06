@@ -282,7 +282,7 @@ export function placeChat(doc: string, body: string): string {
 export const archiveDir = (p: FlowKitPlugin) => `${p.app.vault.configDir}/plugins/${p.manifest.id}/chat-archive`;
 const legacyArchiveDir = (p: FlowKitPlugin) => `${p.settings.dirs.tool}/附件/聊天记录`;
 
-async function readArchive(p: FlowKitPlugin, postId: string): Promise<any | null> {
+export async function readArchive(p: FlowKitPlugin, postId: string): Promise<any | null> {
 	const ad = p.app.vault.adapter;
 	const path = `${archiveDir(p)}/${postId}.json`;
 	try {
@@ -301,7 +301,7 @@ async function readArchive(p: FlowKitPlugin, postId: string): Promise<any | null
 	return null;
 }
 
-async function writeArchive(p: FlowKitPlugin, postId: string, data: string): Promise<void> {
+export async function writeArchive(p: FlowKitPlugin, postId: string, data: string): Promise<void> {
 	const ad = p.app.vault.adapter;
 	const dir = archiveDir(p);
 	if (!(await ad.exists(dir))) await ad.mkdir(dir);
