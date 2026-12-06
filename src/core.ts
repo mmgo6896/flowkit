@@ -4,7 +4,7 @@ import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normali
 import type { TAbstractFile } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
-import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
+import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
 import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
@@ -104,16 +104,9 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
 	const area = parts.length > 1 && areas.includes(parts[0]) ? parts[0] : null;
 	const source = area && parts.length > 2 ? parts[1] : null;
 	if (!source) return; // notes are plain pages: nothing to add
-	const kind: ObjectKind = "Info";
-	const tpl = await readTemplate(p, objectTemplatePath(p, kind), () => defaultObjectTemplate(s, kind));
-	const content = renderTemplate(tpl, { title: file.basename, date: moment().format("YYYY-MM-DD"), time: moment().format("HH:mm") });
+	// the folder already says the area and that it is collected material: only who wrote it
 	if ((await p.app.vault.read(file)).trim()) return;
-	await p.app.vault.modify(file, content);
-	if (!area) return;
-	await p.app.fileManager.processFrontMatter(file, (f) => {
-		f["来源"] = [`[[${source}]]`];
-		f["关联"] = [`[[${area}]]`];
-	});
+	await p.app.vault.modify(file, `---\n来源:\n  - "[[${source}]]"\n日期: "${moment().format("YYYY-MM-DD")}"\n链接:\n---\n`);
 }
 
 /**
@@ -147,6 +140,47 @@ export async function leanSources(p: FlowKitPlugin): Promise<number> {
 		n++;
 	}
 	(s.done ??= []).push("lean-sources");
+	await p.saveSettings();
+	return n;
+}
+
+/**
+ * Area pages (投资/投资.md) and collected material inside area folders drop what the place already
+ * says or nobody reads: 类型, 关联 to its own area, 创建日期, 帖子ID (the link has it), 评论 / 条数 /
+ * 已删除 / 帖子显示. Left: 来源 · 日期 · 链接.
+ */
+export async function leanMaterial(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("lean-material")) return 0;
+	if (s.layout !== "area-folders" || s.dirs.area !== "") return 0;
+	const areas = new Set(areaNames(p));
+	const linkName = (v: string) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim();
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path)) continue;
+		const front = p.app.metadataCache.getFileCache(f)?.frontmatter;
+		if (!front) continue;
+		const parts = f.path.split("/");
+		const area = parts.length > 1 && areas.has(parts[0]) ? parts[0] : null;
+		if (!area) continue;
+		const typeKeys = [s.typeProperty, "类型", "FLO.W"].filter((k) => k in front);
+		const kinds = typeKeys.flatMap((k) => asArray(front[k]).map((v) => kindFromValue(v)));
+		const drop: string[] = [];
+		if (parts.length === 2 && parts[1] === `${area}.md`) {
+			if (kinds.every((k) => !k || k === "Area")) drop.push(...typeKeys);
+		} else if (!isSourceByPlace(p.app, s, f)) {
+			if (kinds.every((k) => !k || k === "Info")) drop.push(...typeKeys);
+			if ("关联" in front && asArray(front["关联"]).map(linkName).filter(Boolean).every((r) => r === area)) drop.push("关联");
+			for (const k of ["创建日期", "评论", "条数", "已删除", "帖子显示"]) if (k in front) drop.push(k);
+			const link = String(front["链接"] ?? "");
+			if ("帖子ID" in front && link && (!/substack\.com\/chat\//.test(link) || link.includes(String(front["帖子ID"])))) drop.push("帖子ID");
+		}
+		if (!drop.length) continue;
+		await p.app.fileManager.processFrontMatter(f, (x) => [...new Set(drop)].forEach((k) => delete x[k]));
+		await p.app.vault.process(f, (x) => x.replace(/^---\n---\n?/, "").replace(/^\n+/, ""));
+		n++;
+	}
+	(s.done ??= []).push("lean-material");
 	await p.saveSettings();
 	return n;
 }

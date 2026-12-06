@@ -275,8 +275,9 @@ export async function importPosts(p: FlowKitPlugin, posts: PostExport[]): Promis
 				return placeComments(d, c.md, c.count);
 			});
 			await p.app.fileManager.processFrontMatter(existing, (f) => {
-				f["帖子ID"] = post.id;
-				f["评论"] = c.count;
+				// the link identifies the post; the count is in the 「## 评论」 heading
+				if (post.link) f["链接"] ??= post.link;
+				for (const k of ["帖子ID", "评论", "创建日期"]) delete f[k];
 				if (fillBody || post.complete) delete f["全文"];
 			});
 			res.updated.push(existing);
@@ -287,24 +288,21 @@ export async function importPosts(p: FlowKitPlugin, posts: PostExport[]): Promis
 		const author = post.author;
 		await ensureSource(p, author);
 		const rel = relatedFor(p, author);
+		const area = rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
+		const folder = p.settings.layout === "area-folders" ? folderForMaterial(p, area, author) : p.settings.dirs.info;
+		const placed = p.settings.layout === "area-folders" && !!area;
 		const yaml = [
 			"---",
-			`${p.settings.typeProperty}:`,
-			`  - ${kindValue(p.settings, "Info")}`,
+			...(placed ? [] : [`${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, "Info")}`]),
 			"来源:",
 			`  - "[[${author}]]"`,
-			...(rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : []),
+			...(placed ? [] : rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : []),
 			`日期: "${post.at.format("YYYY-MM-DD")}"`,
-			...(post.link ? [`链接: "${post.link}"`] : []),
-			`帖子ID: "${post.id}"`,
-			`评论: ${c.count}`,
+			...(post.link ? [`链接: "${post.link}"`] : [`帖子ID: "${post.id}"`]),
 			...(post.complete ? [] : ["全文: false"]),
-			`创建日期: "${moment().format("YYYY-MM-DD")}"`,
 			"---",
 		].join("\n");
 		const doc = placeComments(`${yaml}\n${a.text}`, c.md, c.count);
-		const area = rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
-		const folder = p.settings.layout === "area-folders" ? folderForMaterial(p, area, author) : p.settings.dirs.info;
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(post.title || post.at.format("M月D日")).slice(0, 80);
 		const path = await uniquePath(p.app, folder, title);

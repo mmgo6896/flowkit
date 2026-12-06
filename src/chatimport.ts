@@ -167,8 +167,15 @@ export function threadMarkdown(t: ChatThread, level = 4): string {
 }
 
 /** rebuild the 原文 of an imported chat from the archive (after a layout change) */
+/** the chat a note holds: its 帖子ID, or the id at the end of its 链接 (…/post/<id>) */
+export function chatPostId(front: Record<string, any>): string {
+	const id = String(front?.["帖子ID"] ?? "").trim();
+	if (id) return id;
+	return String(front?.["链接"] ?? "").match(/substack\.com\/chat\/[^\s"]*\/post\/([\w-]+)/)?.[1] ?? "";
+}
+
 export async function rerenderChat(p: FlowKitPlugin, f: TFile): Promise<boolean> {
-	const postId = String(fm(p.app, f)["帖子ID"] ?? "");
+	const postId = chatPostId(fm(p.app, f));
 	if (!postId) return false;
 	const d = await readArchive(p, postId);
 	if (!d?.messages?.length) return false;
@@ -199,8 +206,7 @@ export async function rerenderChat(p: FlowKitPlugin, f: TFile): Promise<boolean>
 
 function findExisting(app: App, postId: string): TFile | null {
 	for (const f of app.vault.getMarkdownFiles()) {
-		const front = fm(app, f);
-		if (front["帖子ID"] === postId) return f;
+		if (chatPostId(fm(app, f)) === postId) return f;
 	}
 	return null;
 }
@@ -392,35 +398,30 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		if (existing) {
 			await p.app.vault.process(existing, (doc) => placeChat(doc, body));
 			await p.app.fileManager.processFrontMatter(existing, (f) => {
-				f["条数"] = t.messages.length;
-				f["已删除"] = t.deleted.length;
-				if (t.reported) f["帖子显示"] = t.reported;
+				// counts are in the import notice; the id is in the link
+				for (const k of ["条数", "已删除", "帖子显示"]) delete f[k];
+				if (t.link.includes(t.postId)) delete f["帖子ID"];
 			});
 			files.push(existing);
 			continue;
 		}
 		const rel = relatedFor(p, author);
+		const area = rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
+		const folder = p.settings.layout === "area-folders" ? folderForMaterial(p, area, author) : p.settings.dirs.info;
+		// inside an area folder the place says what it is and where it belongs: no 类型 / 关联
+		const placed = p.settings.layout === "area-folders" && !!area;
 		const yaml = [
 			"---",
-			`${p.settings.typeProperty}:`,
-			`  - ${kindValue(p.settings, "Info")}`,
+			...(placed ? [] : [`${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, "Info")}`]),
 			"来源:",
 			`  - "[[${author}]]"`,
-			...(rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : ["关联:"]),
+			...(placed ? [] : rel.length ? ["关联:", ...rel.map((r) => `  - "${r}"`)] : []),
 			`日期: "${t.at.format("YYYY-MM-DD")}"`,
 			...(t.link ? [`链接: "${t.link}"`] : []),
-			`帖子ID: "${t.postId}"`,
-			`条数: ${t.messages.length}`,
-			`已删除: ${t.deleted.length}`,
-			...(t.reported ? [`帖子显示: ${t.reported}`] : []),
-			`创建日期: "${moment().format("YYYY-MM-DD")}"`,
+			...(t.link.includes(t.postId) ? [] : [`帖子ID: "${t.postId}"`]),
 			"---",
 		];
 		const doc = placeChat([...yaml, ""].join("\n"), body);
-		const folder =
-			p.settings.layout === "area-folders"
-				? folderForMaterial(p, rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author), author)
-				: p.settings.dirs.info;
 		await ensureFolder(p.app, folder);
 		const short = t.title || t.at.format("M月D日");
 		const title = sanitizeFileName(p.settings.layout === "area-folders" ? short : `${author} · ${short}`).slice(0, 80);

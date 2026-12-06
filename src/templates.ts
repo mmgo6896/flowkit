@@ -154,8 +154,8 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 			return ""; // a plain page: where it sits says what it belongs to
 		case "Area":
 			return [
-				...front(settings, kind, []),
-				"",
+				// areas at the vault root are known by their folder: no properties
+				...(settings.layout === "area-folders" && settings.dirs.area === "" ? [] : [...front(settings, kind, []), ""]),
 				...areaBase(settings),
 			].join("\n");
 		case "Info":

@@ -86,17 +86,35 @@ export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null |
 	return null;
 }
 
+/**
+ * An area page by its place: 投资/投资.md — a root folder with a page of the same name
+ * (not FlowKit's own folders such as 笔记 / 工具).
+ */
+export function isAreaByPlace(settings: FlowKitSettings, file: TFile): boolean {
+	if (settings.layout !== "area-folders" || settings.dirs.area !== "") return false;
+	const parts = file.path.split("/");
+	if (file.extension !== "md" || parts.length !== 2 || parts[0] !== file.basename) return false;
+	const own = new Set([...Object.values(settings.dirs), ...settings.excludedFolders, settings.templateFolder.split("/")[0]].filter(Boolean));
+	return !own.has(parts[0]);
+}
+
+function isAreaPage(app: App, settings: FlowKitSettings, page: TFile): boolean {
+	return kindOf(settings, app.metadataCache.getFileCache(page)) === "Area" || (!kindOf(settings, app.metadataCache.getFileCache(page)) && isAreaByPlace(settings, page));
+}
+
 /** a source page by its place: <area>/<name>/<name>.md (the folder note of a source folder) */
 export function isSourceByPlace(app: App, settings: FlowKitSettings, file: TFile): boolean {
 	const parts = file.path.split("/");
 	if (file.extension !== "md" || parts.length !== 3 || parts[1] !== file.basename) return false;
 	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
-	return page instanceof TFile && kindOf(settings, app.metadataCache.getFileCache(page)) === "Area";
+	return page instanceof TFile && isAreaPage(app, settings, page);
 }
 
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
-	const k = kindOf(settings, app.metadataCache.getFileCache(file));
+	const cache = app.metadataCache.getFileCache(file);
+	const k = kindOf(settings, cache);
 	if (k || file.extension !== "md") return k;
+	if (isAreaByPlace(settings, file)) return "Area";
 	// plain notes carry no 类型: a note is any untyped page in 笔记/ or inside an area folder
 	const parts = file.path.split("/");
 	if (parts.length < 2) return null;
@@ -104,7 +122,8 @@ export function fileKind(app: App, settings: FlowKitSettings, file: TFile): Obje
 	if (note && file.path.startsWith(`${note}/`)) return "Note";
 	if (isSourceByPlace(app, settings, file)) return null;
 	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
-	if (page instanceof TFile && page !== file && kindOf(settings, app.metadataCache.getFileCache(page)) === "Area") return "Note";
+	// collected material (it names who wrote it) vs. your own notes
+	if (page instanceof TFile && page !== file && isAreaPage(app, settings, page)) return asArray(cache?.frontmatter?.["来源"]).length ? "Info" : "Note";
 	return null;
 }
 
