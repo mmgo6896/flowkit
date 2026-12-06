@@ -155,14 +155,14 @@ export default class FlowKitPlugin extends Plugin {
 				if (moved) new Notice(`FlowKit：${moved} 张图片按人归进了「工具/附件」下的文件夹`, 6000);
 			}
 			// one-time: imported chats get the new layout (rebuilt from the hidden archive; 摘要 / 我的想法 untouched)
-			if (!(this.settings.done ?? []).includes("chat-no-gap")) {
+			if (!(this.settings.done ?? []).includes("chat-name-time")) {
 				await this.cacheReady();
 				let n = 0;
 				for (const f of this.app.vault.getMarkdownFiles()) {
 					if (!this.app.metadataCache.getFileCache(f)?.frontmatter?.["帖子ID"]) continue;
 					if (await rerenderChat(this, f).catch(() => false)) n++;
 				}
-				(this.settings.done ??= []).push("chat-layout-2", "chat-images-local", "chat-no-sections", "chat-no-markers", "chat-no-gap");
+				(this.settings.done ??= []).push("chat-layout-2", "chat-images-local", "chat-no-sections", "chat-no-markers", "chat-no-gap", "chat-name-time");
 				await this.saveSettings();
 				if (n) new Notice(`FlowKit：${n} 篇聊天换成了新排版，图片已存到本地`, 6000);
 			}

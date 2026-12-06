@@ -133,7 +133,7 @@ export function renderThread(roots: RMsg[], opts: RenderOptions = {}): string {
 			out.push(`${H} ${d}`, "");
 			day = d;
 		}
-		out.push(...card(b, 1, !solo, !!opts.timeInTitle), "");
+		out.push(...card(b, 1, !solo, opts.timeInTitle ?? !solo), "");
 	}
 	return out.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
 }

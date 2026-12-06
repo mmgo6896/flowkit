@@ -529,7 +529,7 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	box-shadow: none;
 	mix-blend-mode: normal;
 	padding: 0;
-	margin: 0 0 1.25em;
+	margin: 0 0 1.1em;
 }
 .callout[data-callout="chat"] .callout-icon,
 .callout[data-callout="chat"] .callout-fold { display: none; }
@@ -616,9 +616,15 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	font-size: 0.95em;
 }
 
-/* comment threads (time in the title): no left column needed */
-.callout[data-callout="chat"]:not([data-callout-metadata~="solo"]):has(> .callout-title em) {
+/* several people (time next to the name, like Substack / X): name and text start at the left edge */
+.callout[data-callout="chat"]:not([data-callout-metadata~="solo"]) {
 	--fk-chat-gutter: 0px;
+}
+.callout[data-callout="chat"]:not([data-callout-metadata~="solo"]) > .callout-title {
+	padding-bottom: 0.1em;
+}
+.callout[data-callout="chat"]:not([data-callout-metadata~="solo"]) .callout-title-inner {
+	gap: 0.45em;
 }
 
 /* full-size picture viewer */
