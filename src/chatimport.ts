@@ -187,7 +187,7 @@ export async function rerenderChat(p: FlowKitPlugin, f: TFile): Promise<boolean>
 	const body = threadMarkdown(t);
 	let changed = false;
 	await p.app.vault.process(f, (doc) => {
-		const next = replaceSection(doc, "原文", body);
+		const next = placeChat(doc, body);
 		changed = !!next && next !== doc;
 		return next ?? doc;
 	});
@@ -216,14 +216,39 @@ function relatedFor(p: FlowKitPlugin, source: string): string[] {
 	return best?.rel ?? [];
 }
 
-function replaceSection(doc: string, heading: string, content: string): string | null {
-	const m = doc.match(new RegExp(`^(#{1,6})[ \\t]*${heading}[ \\t]*$`, "m"));
-	if (!m || m.index === undefined) return null;
-	const start = m.index + m[0].length;
-	const rest = doc.slice(start);
-	const next = rest.match(new RegExp(`^#{1,${m[1].length}}[ \\t]+\\S`, "m"));
-	const end = next && next.index !== undefined ? start + next.index : doc.length;
-	return `${doc.slice(0, start)}\n\n${content.trim()}\n\n${doc.slice(end).replace(/^\n+/, "")}`.replace(/\n{3,}$/, "\n");
+
+/* the chat lives between two hidden comments, so a re-import replaces only that part */
+const CHAT_START = "%% 聊天记录开始 · 重新导入只更新这两行之间 %%";
+const CHAT_END = "%% 聊天记录结束 %%";
+
+/** an empty "### 标题\n\n- " section (摘要 / 我的想法 never filled in) */
+function dropEmptySection(doc: string, heading: string): string {
+	return doc.replace(new RegExp(`^#{1,6}[ \\t]*${heading}[ \\t]*\\n+(?:[-*][ \\t]*\\n*)?(?=^#{1,6}\\s|$(?![\\s\\S]))`, "m"), "");
+}
+
+/**
+ * Put the chat into a note: between the markers when present; else in place of an old 原文 section
+ * (dropping the empty 摘要 / 我的想法 placeholders); else right after the properties.
+ */
+export function placeChat(doc: string, body: string): string {
+	const block = `${CHAT_START}\n\n${body.trim()}\n\n${CHAT_END}`;
+	const a = doc.indexOf(CHAT_START);
+	const b = doc.indexOf(CHAT_END);
+	if (a >= 0 && b > a) return doc.slice(0, a) + block + doc.slice(b + CHAT_END.length);
+	let d = dropEmptySection(dropEmptySection(doc, "摘要"), "我的想法");
+	const m = d.match(/^(#{1,6})[ \t]*原文[ \t]*$/m);
+	if (m && m.index !== undefined) {
+		const start = m.index;
+		const rest = d.slice(start + m[0].length);
+		const next = rest.match(new RegExp(`^#{1,${m[1].length}}[ \\t]+\\S`, "m"));
+		const end = next && next.index !== undefined ? start + m[0].length + next.index : d.length;
+		d = `${d.slice(0, start)}${block}\n\n${d.slice(end).replace(/^\n+/, "")}`;
+	} else {
+		const fmEnd = d.match(/^---\n[\s\S]*?\n---\n?/);
+		const at = fmEnd ? fmEnd[0].length : 0;
+		d = `${d.slice(0, at)}\n${block}\n\n${d.slice(at).replace(/^\n+/, "")}`;
+	}
+	return d.replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "\n");
 }
 
 /** every message ever imported for a thread is kept here, so importing one more page never loses older ones */
@@ -345,7 +370,7 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 		const body = threadMarkdown(t);
 		const existing = findExisting(p.app, t.postId);
 		if (existing) {
-			await p.app.vault.process(existing, (doc) => replaceSection(doc, "原文", body) ?? `${doc.trimEnd()}\n\n### 原文\n\n${body}`);
+			await p.app.vault.process(existing, (doc) => placeChat(doc, body));
 			await p.app.fileManager.processFrontMatter(existing, (f) => {
 				f["条数"] = t.messages.length;
 				f["已删除"] = t.deleted.length;
@@ -371,7 +396,7 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 			`创建日期: "${moment().format("YYYY-MM-DD")}"`,
 			"---",
 		];
-		const doc = [...yaml, "", "### 摘要", "", "- ", "", "### 原文", "", body, "### 我的想法", "", "- ", ""].join("\n");
+		const doc = placeChat([...yaml, ""].join("\n"), body);
 		const folder =
 			p.settings.layout === "area-folders"
 				? folderForMaterial(p, rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author), author)

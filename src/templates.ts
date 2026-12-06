@@ -166,13 +166,6 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 			return [
 				...front(settings, kind, ["来源:", "关联:", "创建日期: \"{{date}}\""]),
 				"",
-				"### 摘要",
-				"",
-				"- ",
-				"",
-				"### 我的想法",
-				"",
-				"- ",
 				"",
 			].join("\n");
 	}
