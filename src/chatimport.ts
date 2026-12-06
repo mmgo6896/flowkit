@@ -234,7 +234,8 @@ function dropEmptySection(doc: string, heading: string): string {
  */
 export function placeChat(doc: string, body: string): string {
 	const chat = body.trim();
-	const tidy = (d: string) => d.replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "\n");
+	// no empty line right after the properties: in edit mode it shows as a gap
+	const tidy = (d: string) => d.replace(/\n{3,}/g, "\n\n").replace(/^(---\n[\s\S]*?\n---\n)\n+/, "$1").replace(/\s*$/, "\n");
 	// 2.12 markers
 	const a = doc.indexOf(OLD_START);
 	const b = doc.indexOf(OLD_END);
