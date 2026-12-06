@@ -7,6 +7,7 @@ import { startChatWatch } from "./chatwatch";
 import { ChatImportModal } from "./chatimport";
 import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { fileKind, isSourceByPlace } from "./utils";
 import { ACTIONS, actionById } from "./actions";
 import {
 	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
@@ -174,6 +175,18 @@ export default class FlowKitPlugin extends Plugin {
 				if (n) new Notice(`FlowKit：${n} 篇聊天换成了新排版，图片已存到本地`, 6000);
 			}
 			startChatWatch(this);
+			// area and source pages are just their tables: open them in reading view, so the cursor
+			// does not land inside the ```base code and show it as source
+			this.registerEvent(
+				this.app.workspace.on("file-open", (f) => {
+					if (!(f instanceof TFile) || f.extension !== "md") return;
+					if (fileKind(this.app, this.settings, f) !== "Area" && !isSourceByPlace(this.app, this.settings, f)) return;
+					const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+					if (!view || view.file !== f || view.getMode() === "preview") return;
+					const st = view.leaf.getViewState();
+					void view.leaf.setViewState({ ...st, state: { ...(st.state ?? {}), mode: "preview" } });
+				}),
+			);
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
 			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);
 			if (n) new Notice(`FlowKit 补齐了 ${n} 个缺失的模板 / 总览文件`);
