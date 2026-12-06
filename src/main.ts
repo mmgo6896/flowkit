@@ -9,7 +9,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -120,6 +120,8 @@ export default class FlowKitPlugin extends Plugin {
 			);
 			// one-time restructuring prompts, shown one after the other — only once all properties are read
 			await this.cacheReady();
+			const lean = await leanSources(this).catch(() => 0);
+			if (lean) new Notice(`FlowKit：${lean} 个来源页去掉了用不到的属性（文件夹已经说明它是来源、属于哪个领域）`, 7000);
 			const done = (this.settings.done ??= []);
 			const askArea = this.settings.dirs.area !== "" && !done.includes("area-root-prompt");
 			const askProjects = !done.includes("drop-projects") && !done.includes("drop-projects-prompt");

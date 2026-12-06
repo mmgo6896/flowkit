@@ -147,7 +147,7 @@ export async function runSourceFolders(p: FlowKitPlugin, moves: SourceMove[]): P
 		if (!m) continue;
 		await ensureFolder(p.app, m.to);
 		const path = normalizePath(`${m.to}/${name}.md`);
-		if (!p.app.vault.getAbstractFileByPath(path)) await p.app.vault.create(path, sourcePageContent(p, name, ""));
+		if (!p.app.vault.getAbstractFileByPath(path)) await p.app.vault.create(path, sourcePageContent(p, name, "", path));
 	}
 	for (const m of moves) {
 		await ensureFolder(p.app, m.to);

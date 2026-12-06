@@ -86,6 +86,14 @@ export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null |
 	return null;
 }
 
+/** a source page by its place: <area>/<name>/<name>.md (the folder note of a source folder) */
+export function isSourceByPlace(app: App, settings: FlowKitSettings, file: TFile): boolean {
+	const parts = file.path.split("/");
+	if (file.extension !== "md" || parts.length !== 3 || parts[1] !== file.basename) return false;
+	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
+	return page instanceof TFile && kindOf(settings, app.metadataCache.getFileCache(page)) === "Area";
+}
+
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
 	const k = kindOf(settings, app.metadataCache.getFileCache(file));
 	if (k || file.extension !== "md") return k;
@@ -94,6 +102,7 @@ export function fileKind(app: App, settings: FlowKitSettings, file: TFile): Obje
 	if (parts.length < 2) return null;
 	const note = settings.dirs.note;
 	if (note && file.path.startsWith(`${note}/`)) return "Note";
+	if (isSourceByPlace(app, settings, file)) return null;
 	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
 	if (page instanceof TFile && page !== file && kindOf(settings, app.metadataCache.getFileCache(page)) === "Area") return "Note";
 	return null;

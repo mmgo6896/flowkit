@@ -2,12 +2,13 @@ import { kindFromValue, kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { FuzzySuggestModal, TFile, TFolder, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensureFolder } from "./utils";
+import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensureFolder, isSourceByPlace } from "./utils";
 
 /** a "source" = who/where information comes from (a person, a site, a book…) */
 export const SOURCE_KIND = "Source";
 
 export function isSourcePage(p: FlowKitPlugin, f: TFile): boolean {
+	if (isSourceByPlace(p.app, p.settings, f)) return true;
 	const front = fm(p.app, f);
 	return asArray(front[p.settings.typeProperty] ?? front["类型"] ?? front["FLO.W"]).some((v) => kindFromValue(v) === SOURCE_KIND);
 }
@@ -46,19 +47,15 @@ export function sourceBlock(): string {
 	].join("\n");
 }
 
-export function sourcePageContent(p: FlowKitPlugin, name: string, body = ""): string {
+/**
+ * A source page in its own folder (投资/Mistery/Mistery.md) needs no properties: the folder says it
+ * is a source and which area it belongs to. Elsewhere it keeps just 类型 so it can be found.
+ */
+export function sourcePageContent(p: FlowKitPlugin, name: string, body = "", path = ""): string {
+	const parts = path.split("/");
+	const placed = parts.length === 3 && parts[1] === name;
 	return [
-		"---",
-		`${p.settings.typeProperty}:`,
-		`  - ${kindValue(p.settings, SOURCE_KIND)}`,
-		"简介:",
-		"链接:",
-		"关联:",
-		"---",
-		"",
-		`> [!quote] ${name}`,
-		"> 一句话写下这个来源是谁、为什么值得看。",
-		"",
+		...(placed ? [] : ["---", `${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, SOURCE_KIND)}`, "---", ""]),
 		sourceBlock(),
 		body ? `### 原始目录\n\n${body.trim()}\n` : "",
 	].join("\n");
@@ -78,7 +75,7 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 		await p.app.fileManager.processFrontMatter(at, (f) => (f[p.settings.typeProperty] = [kindValue(p.settings, SOURCE_KIND)]));
 		return at;
 	}
-	return writeFile(p.app, path, sourcePageContent(p, clean, body));
+	return writeFile(p.app, path, sourcePageContent(p, clean, body, path));
 }
 
 export class SourcePicker extends FuzzySuggestModal<string> {
@@ -183,7 +180,7 @@ export async function runInfoFlatten(p: FlowKitPlugin, plan: InfoFlattenPlan) {
 			// hub page with the source's name (e.g. the old Notion "Mistery" index) → turn it into the source page
 			const old = await p.app.vault.read(page);
 			const body = old.replace(/^---[\s\S]*?\n---\s*\n?/, "");
-			await p.app.vault.modify(page, sourcePageContent(p, name, body));
+			await p.app.vault.modify(page, sourcePageContent(p, name, body, page.path));
 		} else await ensureSource(p, name);
 	}
 	for (const { file, name } of plan.setSource) {

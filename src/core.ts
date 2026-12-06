@@ -8,7 +8,7 @@ import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KI
 import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
-	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
+	asArray, ensureFolder, fileKind, fm, isExcluded, isSourceByPlace, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
 } from "./utils";
 
 export type Period = "day" | "week" | "month" | "quarter" | "year";
@@ -120,6 +120,37 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
  * Notes become plain pages: drop 类型 = 笔记 (the place says it), 笔记类型 (notes have no types),
  * and an empty 关联领域 (put the note in the area's folder instead). Also in the templates.
  */
+/**
+ * Source pages inside their own folder lose what the folder already says (类型, 关联) and the empty
+ * 简介 / 链接 and the "一句话写下…" placeholder. Filled-in values are kept.
+ */
+export async function leanSources(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("lean-sources")) return 0;
+	const blank = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.every((x) => x == null || x === ""));
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path) || !isSourceByPlace(p.app, s, f)) continue;
+		const front = p.app.metadataCache.getFileCache(f)?.frontmatter ?? {};
+		const area = f.path.split("/")[0];
+		const drop = [s.typeProperty, "类型", "FLO.W"].filter((k) => k in front);
+		for (const k of ["简介", "链接"]) if (k in front && blank(front[k])) drop.push(k);
+		if ("关联" in front) {
+			const rel = asArray(front["关联"]).map((v) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim()).filter(Boolean);
+			if (rel.every((r) => r === area)) drop.push("关联");
+		}
+		const t = await p.app.vault.cachedRead(f);
+		const placeholder = /\n?> \[!quote\][^\n]*\n> 一句话写下这个来源是谁、为什么值得看。[ \t]*\n?/;
+		if (!drop.length && !placeholder.test(t)) continue;
+		if (drop.length) await p.app.fileManager.processFrontMatter(f, (x) => [...new Set(drop)].forEach((k) => delete x[k]));
+		await p.app.vault.process(f, (x) => x.replace(placeholder, "\n").replace(/^---\n---\n?/, "").replace(/^\s+/, ""));
+		n++;
+	}
+	(s.done ??= []).push("lean-sources");
+	await p.saveSettings();
+	return n;
+}
+
 export async function plainNotes(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("plain-notes")) return 0;
