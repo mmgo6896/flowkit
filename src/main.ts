@@ -1,3 +1,4 @@
+import { DropProjectsModal } from "./dropprojects";
 import { AreaFoldersModal } from "./areafolders";
 import { startChatWatch } from "./chatwatch";
 import { ChatImportModal } from "./chatimport";
@@ -82,10 +83,16 @@ export default class FlowKitPlugin extends Plugin {
 			// creates only what is missing (folders, templates, home bases); never overwrites
 			const rn = await renameInvestArea(this);
 			if (rn) new Notice(`FlowKit：${rn}`, 8000);
-			if (this.settings.dirs.area !== "" && !this.settings.done?.includes("area-root-prompt")) {
-				(this.settings.done ??= []).push("area-root-prompt");
+			// one-time restructuring prompts, shown one after the other
+			const done = (this.settings.done ??= []);
+			const askArea = this.settings.dirs.area !== "" && !done.includes("area-root-prompt");
+			const askProjects = !done.includes("drop-projects") && !done.includes("drop-projects-prompt");
+			if (askArea) done.push("area-root-prompt");
+			if (askProjects) done.push("drop-projects-prompt");
+			if (askArea || askProjects) {
 				await this.saveSettings();
-				window.setTimeout(() => new AreaFoldersModal(this).open(), 1200);
+				const projects = () => askProjects && new DropProjectsModal(this).open();
+				window.setTimeout(() => (askArea ? new AreaFoldersModal(this, projects).open() : projects()), 1200);
 			}
 			const up = await upgradeHomeBases(this);
 			if (up) new Notice(`FlowKit：${up}`);
@@ -199,7 +206,6 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("open-checkin", "打开打卡", () => this.openPanel("checkin"));
 		cmd("open-scratch", "打开草稿", () => this.openPanel("scratch"));
 
-		cmd("create-project", "创建项目", () => new CreateObjectModal(this, "Project").open());
 		cmd("create-note", "创建笔记", () => new CreateObjectModal(this, "Note").open());
 		cmd("create-area", "创建领域", () => new CreateObjectModal(this, "Area").open());
 		cmd("create-info", "创建信息", () => new CreateObjectModal(this, "Info").open());
@@ -230,6 +236,7 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("area-health", "领域体检", () => new AreaHealthModal(this).open());
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
+		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
 		this.addCommand({ id: "import-chat", name: "导入聊天记录（Substack JSON）", callback: () => new ChatImportModal(this).open() });
 		this.addCommand({ id: "clean-paste", name: "整理粘贴的聊天/评论（去点赞数、换日期、回复变引用）", editorCallback: (e, v) => v instanceof MarkdownView && cleanCurrent(this, e, v) });

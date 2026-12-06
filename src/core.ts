@@ -33,7 +33,6 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): 
 		s.dirs.home, s.dirs.area, s.dirs.inbox, s.dirs.tool, `${s.dirs.tool}/附件`,
 		s.templateFolder, s.capture.dailyFolder,
 	]);
-	folders.add(s.dirs.project);
 	folders.add(s.dirs.note);
 	if (s.layout !== "area-folders") folders.add(s.dirs.info);
 	for (const g of s.routing.groups) {
@@ -60,6 +59,7 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): 
 	}
 	const bases: Record<string, string> = homeBases(s);
 	for (const [name, content] of Object.entries(bases)) {
+		if (name === "项目总览.base") continue; // projects are gone: things with an end date are notes in their area
 		const path = normalizePath(`${s.dirs.home}/${name}`);
 		if (!p.app.vault.getAbstractFileByPath(path)) {
 			await writeFile(p.app, path, content);

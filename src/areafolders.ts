@@ -162,7 +162,7 @@ async function removeEmpty(p: FlowKitPlugin, folder: TFolder): Promise<boolean> 
 }
 
 export class AreaFoldersModal extends Modal {
-	constructor(private p: FlowKitPlugin) {
+	constructor(private p: FlowKitPlugin, private after?: () => void) {
 		super(p.app);
 	}
 	onOpen() {
@@ -203,5 +203,6 @@ export class AreaFoldersModal extends Modal {
 	}
 	onClose() {
 		this.contentEl.empty();
+		this.after?.();
 	}
 }

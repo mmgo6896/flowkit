@@ -221,10 +221,10 @@ export const DEFAULT_SETTINGS: FlowKitSettings = {
 	dock: {
 		common: [
 			"top-design", "trade-review", "open-daily", "create-note", "create-info",
-			"create-project", "open-report", "set-reminder", "open-settings",
+			"open-report", "set-reminder", "open-settings",
 		],
 	},
-	report: { tabs: ["overview", "actions", "trade", "health", "projects", "notes", "info", "areas"], defaultTab: "overview", heatmapDays: 182, birthDate: "", lifespan: 90, dormantDays: 30 },
+	report: { tabs: ["overview", "actions", "trade", "health", "notes", "info", "areas"], defaultTab: "overview", heatmapDays: 182, birthDate: "", lifespan: 90, dormantDays: 30 },
 	explorer: { bigFolder: 50, smartOnStartup: false },
 	startupOpen: "none",
 	startupPath: "",
@@ -260,7 +260,7 @@ export function noteUse(basename: string, front: Record<string, any>): NoteUse {
 	return "想法";
 }
 
-export const HIDDEN_KINDS: ObjectKind[] = ["Task"];
+export const HIDDEN_KINDS: ObjectKind[] = ["Task", "Project"];
 export const VISIBLE_KINDS: ObjectKind[] = OBJECT_KINDS.filter((k) => !HIDDEN_KINDS.includes(k));
 
 /** one-time upgrades of saved settings */

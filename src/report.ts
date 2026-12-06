@@ -395,7 +395,6 @@ export class ReportView extends ItemView {
 			b.onclick = fn;
 		};
 		btn("bookmark-plus", "新信息", () => new CreateObjectModal(this.p, "Info").open());
-		btn("folder-kanban", "新项目", () => new CreateObjectModal(this.p, "Project").open());
 		btn("file-pen-line", "新笔记", () => new CreateObjectModal(this.p, "Note").open());
 		btn("calendar-check", "日笔记", () => void this.p.runAction("open-daily"));
 		btn("zap", "速记", () => this.p.openPanel("capture"));
@@ -473,6 +472,12 @@ export class ReportView extends ItemView {
 		const tip = list.createDiv({ cls: "fk-muted fk-small", text: "在任意笔记里写 - [ ] 就是待办；行尾加 📅 2026-12-08 会按时提醒（命令：给当前行待办设置日期）" });
 		tip.addClass("fk-tip");
 
+		if (this.of("Project").length) this.projectCard(g, todos);
+		else g.removeClass("cols-2"), g.addClass("cols-1");
+		this.afterActions(later, today);
+	}
+
+	private projectCard(g: HTMLElement, todos: { file: TFile }[]) {
 		const proj = this.card(g, "进行中的项目", "", { label: "查看全部", run: () => this.openBase("项目总览.base") });
 		const doingProjects = this.of("Project").filter((o) => o.status !== "Done" && o.status !== "Todo").sort((a, b) => b.modified - a.modified);
 		const pl = proj.createDiv("fk-list");
@@ -490,6 +495,9 @@ export class ReportView extends ItemView {
 			r.onclick = () => this.openFileTab(o.file);
 		}
 		if (!doingProjects.length) pl.createDiv({ cls: "fk-empty", text: "没有进行中的项目" });
+	}
+
+	private afterActions(later: any[], today: any[]) {
 
 		const g1b = this.grid("2");
 		const cal = this.card(g1b, "未来规划");

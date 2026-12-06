@@ -594,3 +594,5 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	margin: 0.5em 0;
 }
 .fk-import-file { margin: 0.25em 0 0.5em; }
+
+.fk-grid.cols-1 { grid-template-columns: 1fr; }
