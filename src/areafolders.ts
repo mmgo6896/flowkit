@@ -26,6 +26,8 @@ function areaIn(p: FlowKitPlugin, links: unknown, areas: Set<string>): string | 
 	for (const l of asArray(links)) {
 		const n = linkName(String(l));
 		if (areas.has(n)) return n;
+		const base = n.replace(/总览$/, ""); // [[健康总览]] is the 健康 area's page
+		if (base !== n && areas.has(base)) return base;
 	}
 	return null;
 }

@@ -4,6 +4,7 @@ import type FlowKitPlugin from "./main";
 import { healthData } from "./health";
 import { curve } from "./charts";
 import { dailyNotesByDate } from "./services";
+import { areaPageIn } from "./utils";
 
 /**
  * ```flowkit-health``` on the 健康 page: the numbers written in the daily notes (睡眠 / 精力 / 运动 / 步数 /
@@ -100,9 +101,9 @@ export function registerHealthBlock(p: FlowKitPlugin) {
 export async function addHealthBlock(p: FlowKitPlugin): Promise<boolean> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("health-block")) return false;
-	const page = p.app.metadataCache.getFirstLinkpathDest("健康", "");
+	const page = areaPageIn(p.app, "健康");
 	let added = false;
-	if (page instanceof TFile && page.path === "健康/健康.md") {
+	if (page) {
 		const t = await p.app.vault.read(page);
 		if (!t.includes("```flowkit-health")) {
 			const block = "```flowkit-health\n```\n\n";

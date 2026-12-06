@@ -94,10 +94,24 @@ export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null |
  * An area page by its place: 投资/投资.md — a root folder with a page of the same name
  * (not FlowKit's own folders such as 笔记 / 工具).
  */
+/** the page that stands for a folder: 投资/投资.md, or 生意/生意总览.md */
+export function isFolderPageName(folder: string, basename: string): boolean {
+	return basename === folder || basename === `${folder}总览`;
+}
+
+/** an area's page inside its root folder, whichever of the two names it uses */
+export function areaPageIn(app: App, folder: string): TFile | null {
+	for (const name of [folder, `${folder}总览`]) {
+		const f = app.vault.getAbstractFileByPath(`${folder}/${name}.md`);
+		if (f instanceof TFile) return f;
+	}
+	return null;
+}
+
 export function isAreaByPlace(settings: FlowKitSettings, file: TFile): boolean {
 	if (settings.layout !== "area-folders" || settings.dirs.area !== "") return false;
 	const parts = file.path.split("/");
-	if (file.extension !== "md" || parts.length !== 2 || parts[0] !== file.basename) return false;
+	if (file.extension !== "md" || parts.length !== 2 || !isFolderPageName(parts[0], file.basename)) return false;
 	const own = new Set([...Object.values(settings.dirs), ...settings.excludedFolders, settings.templateFolder.split("/")[0]].filter(Boolean));
 	return !own.has(parts[0]);
 }
@@ -115,8 +129,8 @@ function isAreaPage(app: App, settings: FlowKitSettings, page: TFile): boolean {
 export function isSourceByPlace(app: App, settings: FlowKitSettings, file: TFile): boolean {
 	const parts = file.path.split("/");
 	if (file.extension !== "md" || parts.length !== 3 || parts[1] !== file.basename) return false;
-	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
-	if (!(page instanceof TFile) || !isAreaPage(app, settings, page)) return false;
+	const page = areaPageIn(app, parts[0]);
+	if (!page || !isAreaPage(app, settings, page)) return false;
 	const own = app.metadataCache.getFileCache(file)?.frontmatter;
 	if (asArray(own?.[settings.typeProperty] ?? own?.["类型"]).some((v) => /^(来源|Source)$/i.test(String(v).trim()))) return true;
 	const folder = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[1]}`) as any;
@@ -147,7 +161,7 @@ export function fileKind(app: App, settings: FlowKitSettings, file: TFile): Obje
 	const note = settings.dirs.note;
 	if (note && file.path.startsWith(`${note}/`)) return "Note";
 	if (isSourceByPlace(app, settings, file)) return null;
-	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
+	const page = areaPageIn(app, parts[0]);
 	// collected material (it names who wrote it) vs. your own notes
 	if (page instanceof TFile && page !== file && isAreaPage(app, settings, page)) return asArray(cache?.frontmatter?.["来源"]).length ? "Info" : "Note";
 	return null;

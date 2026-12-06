@@ -8,7 +8,7 @@ import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGr
 import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
-	asArray, ensureFolder, fileKind, fm, isExcluded, isSourceByPlace, sourceFolderOf, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
+	asArray, ensureFolder, fileKind, fm, isExcluded, isFolderPageName, isSourceByPlace, sourceFolderOf, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
 } from "./utils";
 
 export type Period = "day" | "week" | "month" | "quarter" | "year";
@@ -185,7 +185,7 @@ export async function leanMaterial(p: FlowKitPlugin): Promise<number> {
 		const typeKeys = [s.typeProperty, "类型", "FLO.W"].filter((k) => k in front);
 		const kinds = typeKeys.flatMap((k) => asArray(front[k]).map((v) => kindFromValue(v)));
 		const drop: string[] = [];
-		if (parts.length === 2 && parts[1] === `${area}.md`) {
+		if (parts.length === 2 && isFolderPageName(area, f.basename)) {
 			if (kinds.every((k) => !k || k === "Area")) drop.push(...typeKeys);
 		} else if (!isSourceByPlace(p.app, s, f)) {
 			if (kinds.every((k) => !k || k === "Info")) drop.push(...typeKeys);
@@ -253,7 +253,7 @@ export async function tidyAreaPage(p: FlowKitPlugin, f: TFile, areas = new Set(a
 	if (s.layout !== "area-folders" || s.dirs.area !== "" || f.extension !== "md" || isExcluded(s, f.path)) return false;
 	const parts = f.path.split("/");
 	const area = parts.length > 1 && areas.has(parts[0]) ? parts[0] : null;
-	if (!area || (parts.length === 2 && f.basename === area) || isSourceByPlace(p.app, s, f)) return false;
+	if (!area || (parts.length === 2 && isFolderPageName(area, f.basename)) || isSourceByPlace(p.app, s, f)) return false;
 	const front = p.app.metadataCache.getFileCache(f)?.frontmatter;
 	if (!front) return false;
 	const blank = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.every((x) => x == null || x === ""));
@@ -1686,7 +1686,13 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 }
 
 export function areaNames(p: FlowKitPlugin): string[] {
-	return filesOfKind(p, ["Area"]).map((f) => f.basename).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+	// an area is named by its folder (生意/生意总览.md → 生意)
+	return filesOfKind(p, ["Area"])
+		.map((f) => {
+			const parts = f.path.split("/");
+			return parts.length === 2 && isFolderPageName(parts[0], f.basename) ? parts[0] : f.basename;
+		})
+		.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
 }
 
 /** add a "## 领域名" section to 顶层设计 when a new area appears */
