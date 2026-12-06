@@ -299,7 +299,7 @@ export async function localizeThread(p: FlowKitPlugin, t: ChatThread): Promise<{
 	let saved = 0;
 	let failed = 0;
 	await mapLimit(jobs, 4, async (j) => {
-		const path = await saveImage(p, j.m.images[j.i], j.name);
+		const path = await saveImage(p, j.m.images[j.i], j.name, who);
 		if (path) {
 			j.m.images[j.i] = path;
 			saved++;

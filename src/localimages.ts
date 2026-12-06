@@ -12,8 +12,11 @@ import { ensureFolder, sanitizeFileName } from "./utils";
 
 export const isRemote = (u: string) => /^https?:\/\//i.test(u);
 
-export function attachmentDir(p: FlowKitPlugin): string {
-	return normalizePath(`${p.settings.dirs.tool}/附件`);
+/** 工具/附件, or 工具/附件/<who> so each source keeps its pictures together */
+export function attachmentDir(p: FlowKitPlugin, who?: string): string {
+	const base = `${p.settings.dirs.tool}/附件`;
+	const sub = who ? sanitizeFileName(who) : "";
+	return normalizePath(sub ? `${base}/${sub}` : base);
 }
 
 /** ask image CDNs for a jpeg (Substack serves .heic originals, which desktops cannot show) */
@@ -30,8 +33,8 @@ const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/jpg": "jpg", "
  * Download one picture; returns the vault path, or null when it cannot be fetched (it stays a link
  * and the next import tries again). `name` is the file name without extension.
  */
-export async function saveImage(p: FlowKitPlugin, url: string, name: string): Promise<string | null> {
-	const dir = attachmentDir(p);
+export async function saveImage(p: FlowKitPlugin, url: string, name: string, who?: string): Promise<string | null> {
+	const dir = attachmentDir(p, who);
 	try {
 		const res = await requestUrl({ url: downloadUrl(url), method: "GET", throw: false });
 		if (res.status >= 400 || !res.arrayBuffer?.byteLength) return null;
@@ -79,7 +82,7 @@ export async function localizeMarkdown(p: FlowKitPlugin, text: string, prefix: s
 	const local = new Map<string, string>();
 	let failed = 0;
 	await mapLimit(urls, 4, async (u, i) => {
-		const path = await saveImage(p, u, `${prefix}-${stamp}-${i + 1}`);
+		const path = await saveImage(p, u, `${prefix}-${stamp}-${i + 1}`, prefix);
 		if (path) local.set(u, path);
 		else failed++;
 	});
@@ -89,4 +92,23 @@ export async function localizeMarkdown(p: FlowKitPlugin, text: string, prefix: s
 
 export function fileExists(p: FlowKitPlugin, path: string): boolean {
 	return p.app.vault.getAbstractFileByPath(path) instanceof TFile;
+}
+
+/** one-time: pictures saved as 工具/附件/Mistery-1128-1211.jpg move into 工具/附件/Mistery/ (embeds follow) */
+export async function groupAttachments(p: FlowKitPlugin): Promise<number> {
+	const root = p.app.vault.getAbstractFileByPath(attachmentDir(p));
+	if (!root || !("children" in root)) return 0;
+	let n = 0;
+	for (const f of [...(root as any).children]) {
+		if (!(f instanceof TFile)) continue;
+		const m = f.name.match(/^(.+?)-\d{4}-\d{4}(?:-\d+)?\.(jpe?g|png|webp|gif|avif)$/i);
+		if (!m) continue;
+		const dir = attachmentDir(p, m[1]);
+		await ensureFolder(p.app, dir);
+		const target = normalizePath(`${dir}/${f.name}`);
+		if (p.app.vault.getAbstractFileByPath(target)) continue;
+		await p.app.fileManager.renameFile(f, target);
+		n++;
+	}
+	return n;
 }

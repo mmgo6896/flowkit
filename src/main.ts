@@ -1,3 +1,4 @@
+import { groupAttachments } from "./localimages";
 import { renameTypeProperty } from "./typerename";
 import { migrateChatArchive, rerenderChat } from "./chatimport";
 import { DropProjectsModal } from "./dropprojects";
@@ -138,6 +139,12 @@ export default class FlowKitPlugin extends Plugin {
 			addExplorerButton(this);
 			await migrateChatArchive(this).catch(() => 0);
 			await renameTypeProperty(this).catch((e) => console.error("FlowKit rename type", e));
+			if (!(this.settings.done ?? []).includes("attachments-by-source")) {
+				const moved = await groupAttachments(this).catch(() => 0);
+				(this.settings.done ??= []).push("attachments-by-source");
+				await this.saveSettings();
+				if (moved) new Notice(`FlowKit：${moved} 张图片按人归进了「工具/附件」下的文件夹`, 6000);
+			}
 			// one-time: imported chats get the new layout (rebuilt from the hidden archive; 摘要 / 我的想法 untouched)
 			if (!(this.settings.done ?? []).includes("chat-images-local")) {
 				await this.cacheReady();
