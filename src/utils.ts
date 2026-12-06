@@ -106,12 +106,34 @@ function isAreaPage(app: App, settings: FlowKitSettings, page: TFile): boolean {
 	return kindOf(settings, app.metadataCache.getFileCache(page)) === "Area" || (!kindOf(settings, app.metadataCache.getFileCache(page)) && isAreaByPlace(settings, page));
 }
 
-/** a source page by its place: <area>/<name>/<name>.md (the folder note of a source folder) */
+/**
+ * A source page by its place: <area>/<name>/<name>.md — the folder note of a folder holding what
+ * that source wrote (投资/Mistery/Mistery.md). A folder note whose folder is just a topic with
+ * sub-notes (生意/营业执照/营业执照.md) is not a source: it is one only when it is marked 来源, or
+ * something in its folder names it as 来源.
+ */
 export function isSourceByPlace(app: App, settings: FlowKitSettings, file: TFile): boolean {
 	const parts = file.path.split("/");
 	if (file.extension !== "md" || parts.length !== 3 || parts[1] !== file.basename) return false;
 	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
-	return page instanceof TFile && isAreaPage(app, settings, page);
+	if (!(page instanceof TFile) || !isAreaPage(app, settings, page)) return false;
+	const own = app.metadataCache.getFileCache(file)?.frontmatter;
+	if (asArray(own?.[settings.typeProperty] ?? own?.["类型"]).some((v) => /^(来源|Source)$/i.test(String(v).trim()))) return true;
+	const folder = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[1]}`) as any;
+	const name = file.basename;
+	const files: TFile[] = Array.isArray(folder?.children) ? folder.children : app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(`${parts[0]}/${parts[1]}/`));
+	return files.some((f) => {
+		if (!(f instanceof TFile) || f === file || f.extension !== "md") return false;
+		return asArray(app.metadataCache.getFileCache(f)?.frontmatter?.["来源"]).some((v) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim() === name);
+	});
+}
+
+/** the source a page belongs to by its folder (投资/Mistery/x.md → Mistery), only for real source folders */
+export function sourceFolderOf(app: App, settings: FlowKitSettings, file: TFile): string | null {
+	const parts = file.path.split("/");
+	if (parts.length < 3) return null;
+	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[1]}/${parts[1]}.md`);
+	return page instanceof TFile && page !== file && isSourceByPlace(app, settings, page) ? parts[1] : null;
 }
 
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {

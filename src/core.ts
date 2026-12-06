@@ -8,7 +8,7 @@ import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGr
 import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
-	asArray, ensureFolder, fileKind, fm, isExcluded, isSourceByPlace, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
+	asArray, ensureFolder, fileKind, fm, isExcluded, isSourceByPlace, sourceFolderOf, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
 } from "./utils";
 
 export type Period = "day" | "week" | "month" | "quarter" | "year";
@@ -102,7 +102,8 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
 	const areas = areaNames(p);
 	const parts = file.path.split("/");
 	const area = parts.length > 1 && areas.includes(parts[0]) ? parts[0] : null;
-	const source = area && parts.length > 2 ? parts[1] : null;
+	// only in a source's folder (投资/Mistery/); a topic folder (生意/营业执照/) holds plain notes
+	const source = area ? sourceFolderOf(p.app, s, file) : null;
 	if (!source) return; // notes are plain pages: nothing to add
 	// the folder already says the area and that it is collected material: only who wrote it
 	if ((await p.app.vault.read(file)).trim()) return;
@@ -264,7 +265,7 @@ export async function tidyAreaPage(p: FlowKitPlugin, f: TFile, areas = new Set(a
 	for (const k of ["关联", "关联领域"]) {
 		if (k in front && asArray(front[k]).map(linkName).filter(Boolean).every((r) => r === area)) drop.push(k);
 	}
-	const inSource = parts.length > 2;
+	const inSource = !!sourceFolderOf(p.app, s, f);
 	for (const k of ["来源", "日期", "创建日期", ...(inSource ? [] : ["链接"])]) if (k in front && blank(front[k])) drop.push(k);
 	if (!drop.length) return false;
 	await p.app.fileManager.processFrontMatter(f, (x) => [...new Set(drop)].forEach((k) => delete x[k]));
