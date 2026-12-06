@@ -8,7 +8,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -102,6 +102,8 @@ export default class FlowKitPlugin extends Plugin {
 			const flat = await flattenHome(this).catch(() => "");
 			if (flat) new Notice(`FlowKit：${flat}`, 6000);
 			const up = await upgradeHomeBases(this);
+			const dropped = await dropOverview(this).catch(() => "");
+			if (dropped) new Notice(`FlowKit：${dropped}`, 6000);
 			if (up) new Notice(`FlowKit：${up}`);
 			const n = await setupVault(this);
 			await ensureTemplateHealthFields(this);

@@ -240,7 +240,6 @@ export function homeBases(settings: FlowKitSettings): Record<string, string> {
 			...table("已完成", [`note["${st}"].contains("Done")`], ["file.name", "完成时间", "关联领域"], "完成时间"),
 			...table("全部项目", [], ["file.name", st, "关联领域", "计划结束"]),
 		].join("\n") + "\n",
-		"总览.base": overviewBase(settings),
 	};
 }
 
@@ -288,6 +287,31 @@ export function notesOverviewBase(settings: FlowKitSettings): string {
 		"      - property: file.name",
 		"        direction: DESC",
 	].join("\n") + "\n";
+}
+
+/** the trade-review table that sits on the 投资 page (all reviews, with the numbers) */
+export function tradeTableBlock(): string[] {
+	return [
+		"```base",
+		"filters:",
+		"  or:",
+		'    - note["复盘类型"] == "交易"',
+		'    - file.name.contains("交易复盘")',
+		"views:",
+		"  - type: table",
+		"    name: 交易复盘",
+		"    order:",
+		"      - file.name",
+		"      - 盈亏",
+		"      - 仓位",
+		"      - 情绪",
+		"      - 犯错",
+		"    sort:",
+		"      - property: file.name",
+		"        direction: DESC",
+		"```",
+		"",
+	];
 }
 
 /** 主页/总览: your own notes (全部 / 想法 / 日记 / 交易复盘) and collected material (资料, by source) in one table */

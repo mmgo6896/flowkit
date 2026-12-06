@@ -4,7 +4,7 @@ import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normali
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
-import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -1255,6 +1255,35 @@ export async function flattenHome(p: FlowKitPlugin): Promise<string> {
 	return moved ? `「${old}」里的 ${moved} 个文件挪到了最外层` : "";
 }
 
+/** the area page trade reviews belong to: 投资, or the first area whose name mentions 投资 / 交易 */
+export function tradeArea(p: FlowKitPlugin): TFile | null {
+	const areas = filesOfKind(p, ["Area"]);
+	return areas.find((f) => f.basename === "投资") ?? areas.find((f) => /投资|交易/.test(f.basename)) ?? null;
+}
+
+/** 总览 is gone: its only unique part, the trade-review table, moves to the 投资 page */
+export async function dropOverview(p: FlowKitPlugin): Promise<string> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("drop-overview")) return "";
+	const msgs: string[] = [];
+	const area = tradeArea(p);
+	if (area) {
+		const t = await p.app.vault.read(area);
+		if (!t.includes("name: 交易复盘")) {
+			await p.app.vault.modify(area, `${t.replace(/\s*$/, "")}\n\n${tradeTableBlock().join("\n")}`);
+			msgs.push(`「${area.basename}」页加上了交易复盘汇总表`);
+		}
+	}
+	const base = p.app.vault.getAbstractFileByPath(homeFile(s, "总览.base"));
+	if (base instanceof TFile && /name: 交易复盘/.test(await p.app.vault.read(base))) {
+		await p.app.fileManager.trashFile(base);
+		msgs.push("「总览」已删除");
+	}
+	(s.done ??= []).push("drop-overview");
+	await p.saveSettings();
+	return msgs.join("；");
+}
+
 export function mergeAreaTables(t: string, block: string): string {
 	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) {
 		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
@@ -1278,7 +1307,7 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	const oldNotes = p.app.vault.getAbstractFileByPath(homeFile(s, `笔记总览.base`));
 	const oldInfo = p.app.vault.getAbstractFileByPath(homeFile(s, `信息总览.base`));
 	const total = homeFile(s, `总览.base`);
-	if ((oldNotes instanceof TFile || oldInfo instanceof TFile) && !p.app.vault.getAbstractFileByPath(total)) {
+	if ((oldNotes instanceof TFile || oldInfo instanceof TFile) && !p.app.vault.getAbstractFileByPath(total) && !(s.done ?? []).includes("drop-overview")) {
 		const keep = oldNotes instanceof TFile ? oldNotes : (oldInfo as TFile);
 		await p.app.fileManager.renameFile(keep, total);
 		await p.app.vault.modify(keep, overviewBase(s));
