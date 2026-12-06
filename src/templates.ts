@@ -151,11 +151,7 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 				"",
 			].join("\n");
 		case "Note":
-			return [
-				...front(settings, kind, ["关联领域:"]),
-				"",
-				"",
-			].join("\n");
+			return ""; // a plain page: where it sits says what it belongs to
 		case "Area":
 			return [
 				...front(settings, kind, []),
@@ -180,13 +176,13 @@ export const PROJECT_TYPE_TEMPLATES: Record<string, string[]> = {
 
 /* ---------- periodic templates ---------- */
 
-function periodicFront(settings: FlowKitSettings): string[] {
-	return ["---", `${settings.typeProperty}:`, `  - ${kindValue(settings, "Note")}`, "关联领域:", "关联项目:", "---", ""];
+function periodicFront(_settings: FlowKitSettings): string[] {
+	return []; // weekly / monthly … notes are plain pages
 }
 
 export function defaultPeriodicTemplate(settings: FlowKitSettings, period: "day" | "week" | "month" | "quarter" | "year"): string {
 	const f = period === "day"
-		? ["---", `${settings.typeProperty}:`, `  - ${kindValue(settings, "Note")}`, ...settings.health.map((h) => `${h.key}:`), "---", ""]
+		? ["---", ...settings.health.map((h) => `${h.key}:`), "---", ""]
 		: periodicFront(settings);
 	const bodies: Record<typeof period, string[]> = {
 		day: ["### 今天最重要的三件事", "", "- [ ] ", "- [ ] ", "- [ ] ", "", settings.capture.sectionHeading, "", "", "### 晚间回顾", "", "- 今天的收获：", "- 明天的第一步：", ""],

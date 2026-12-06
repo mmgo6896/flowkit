@@ -87,7 +87,16 @@ export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null |
 }
 
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
-	return kindOf(settings, app.metadataCache.getFileCache(file));
+	const k = kindOf(settings, app.metadataCache.getFileCache(file));
+	if (k || file.extension !== "md") return k;
+	// plain notes carry no 类型: a note is any untyped page in 笔记/ or inside an area folder
+	const parts = file.path.split("/");
+	if (parts.length < 2) return null;
+	const note = settings.dirs.note;
+	if (note && file.path.startsWith(`${note}/`)) return "Note";
+	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[0]}.md`);
+	if (page instanceof TFile && page !== file && kindOf(settings, app.metadataCache.getFileCache(page)) === "Area") return "Note";
+	return null;
 }
 
 export function isExcluded(settings: FlowKitSettings, path: string, extra: string[] = []): boolean {

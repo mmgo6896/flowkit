@@ -103,18 +103,53 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
 	const parts = file.path.split("/");
 	const area = parts.length > 1 && areas.includes(parts[0]) ? parts[0] : null;
 	const source = area && parts.length > 2 ? parts[1] : null;
-	const kind: ObjectKind = source ? "Info" : "Note";
+	if (!source) return; // notes are plain pages: nothing to add
+	const kind: ObjectKind = "Info";
 	const tpl = await readTemplate(p, objectTemplatePath(p, kind), () => defaultObjectTemplate(s, kind));
 	const content = renderTemplate(tpl, { title: file.basename, date: moment().format("YYYY-MM-DD"), time: moment().format("HH:mm") });
 	if ((await p.app.vault.read(file)).trim()) return;
 	await p.app.vault.modify(file, content);
 	if (!area) return;
 	await p.app.fileManager.processFrontMatter(file, (f) => {
-		if (source) {
-			f["来源"] = [`[[${source}]]`];
-			f["关联"] = [`[[${area}]]`];
-		} else f["关联领域"] = [`[[${area}]]`];
+		f["来源"] = [`[[${source}]]`];
+		f["关联"] = [`[[${area}]]`];
 	});
+}
+
+/**
+ * Notes become plain pages: drop 类型 = 笔记 (the place says it), 笔记类型 (notes have no types),
+ * and an empty 关联领域 (put the note in the area's folder instead). Also in the templates.
+ */
+export async function plainNotes(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("plain-notes")) return 0;
+	const isNoteValue = (v: unknown) => asArray(v).every((x) => ["笔记", "Note"].includes(String(x).trim()));
+	const blank = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.every((x) => x == null || x === ""));
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (isExcluded(s, f.path)) continue;
+		const front = p.app.metadataCache.getFileCache(f)?.frontmatter;
+		if (!front) continue;
+		const typeKey = s.typeProperty in front ? s.typeProperty : "类型" in front ? "类型" : "FLO.W" in front ? "FLO.W" : null;
+		const drop: string[] = [];
+		if (typeKey && isNoteValue(front[typeKey])) drop.push(typeKey);
+		if ("笔记类型" in front) drop.push("笔记类型");
+		if ("关联领域" in front && blank(front["关联领域"])) drop.push("关联领域");
+		if ("关联项目" in front && blank(front["关联项目"])) drop.push("关联项目");
+		if (!drop.length) continue;
+		// only plain notes: never strip the type of 领域 / 资料 / 来源 pages
+		if (typeKey && !isNoteValue(front[typeKey]) && drop.includes(typeKey)) continue;
+		await p.app.fileManager.processFrontMatter(f, (x) => drop.forEach((k) => delete x[k]));
+		n++;
+	}
+	// a note left with an empty "---\n---" block: remove it
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const t = await p.app.vault.cachedRead(f);
+		if (/^---\n---\n?/.test(t)) await p.app.vault.process(f, (x) => x.replace(/^---\n---\n?/, ""));
+	}
+	(s.done ??= []).push("plain-notes");
+	await p.saveSettings();
+	return n;
 }
 
 /* ================= routing ================= */
@@ -652,8 +687,6 @@ export function tradeReviewTemplatePath(p: FlowKitPlugin): string {
 export function defaultTradeReviewTemplate(p: FlowKitPlugin): string {
 	return [
 		"---",
-		`${p.settings.typeProperty}:`,
-		`  - ${kindValue(p.settings, "Note")}`,
 		"复盘类型: 交易",
 		'日期: "{{date}}"',
 		"盈亏:",
