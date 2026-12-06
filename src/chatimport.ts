@@ -1,6 +1,6 @@
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { areaNames } from "./core";
-import { App, Modal, Notice, Setting, TFile } from "obsidian";
+import { App, Modal, Notice, Setting, TFile, TFolder } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { ensureSource } from "./sources";
@@ -218,25 +218,60 @@ function replaceSection(doc: string, heading: string, content: string): string |
 }
 
 /** every message ever imported for a thread is kept here, so importing one more page never loses older ones */
-async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
-	const dir = `${p.settings.dirs.tool}/附件/聊天记录`;
-	const path = `${dir}/${t.postId}.json`;
-	const tz = t.at.utcOffset();
-	const v = p.app.vault;
-	const old = v.getAbstractFileByPath(path);
-	let saved: any[] = [];
-	let savedDeleted: string[] = [];
-	let savedReported: number | null = null;
+/** hidden archive inside the plugin's own folder: not shown in the file list, kept across plugin updates */
+export const archiveDir = (p: FlowKitPlugin) => `${p.app.vault.configDir}/plugins/${p.manifest.id}/chat-archive`;
+const legacyArchiveDir = (p: FlowKitPlugin) => `${p.settings.dirs.tool}/附件/聊天记录`;
+
+async function readArchive(p: FlowKitPlugin, postId: string): Promise<any | null> {
+	const ad = p.app.vault.adapter;
+	const path = `${archiveDir(p)}/${postId}.json`;
+	try {
+		if (await ad.exists(path)) return JSON.parse(await ad.read(path));
+	} catch {
+		/* unreadable: start over */
+	}
+	const old = p.app.vault.getAbstractFileByPath(`${legacyArchiveDir(p)}/${postId}.json`);
 	if (old instanceof TFile) {
 		try {
-			const d = JSON.parse(await v.read(old));
-			saved = d.messages ?? [];
-			savedDeleted = d.deleted ?? [];
-			savedReported = d.reported ?? null;
+			return JSON.parse(await p.app.vault.read(old));
 		} catch {
-			saved = [];
+			return null;
 		}
 	}
+	return null;
+}
+
+async function writeArchive(p: FlowKitPlugin, postId: string, data: string): Promise<void> {
+	const ad = p.app.vault.adapter;
+	const dir = archiveDir(p);
+	if (!(await ad.exists(dir))) await ad.mkdir(dir);
+	await ad.write(`${dir}/${postId}.json`, data);
+}
+
+/** move archives written by older versions (工具/附件/聊天记录) into the hidden folder */
+export async function migrateChatArchive(p: FlowKitPlugin): Promise<number> {
+	const old = p.app.vault.getAbstractFileByPath(legacyArchiveDir(p));
+	if (!(old instanceof TFolder)) return 0;
+	let n = 0;
+	for (const f of [...old.children]) {
+		if (!(f instanceof TFile) || f.extension !== "json") continue;
+		const id = f.basename;
+		const ad = p.app.vault.adapter;
+		const target = `${archiveDir(p)}/${id}.json`;
+		if (!(await ad.exists(target))) await writeArchive(p, id, await p.app.vault.read(f));
+		await p.app.fileManager.trashFile(f);
+		n++;
+	}
+	if (!old.children.length) await p.app.fileManager.trashFile(old);
+	return n;
+}
+
+async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
+	const tz = t.at.utcOffset();
+	const d = await readArchive(p, t.postId);
+	const saved: any[] = d?.messages ?? [];
+	const savedDeleted: string[] = d?.deleted ?? [];
+	const savedReported: number | null = d?.reported ?? null;
 	const byId = new Map<string, ChatMsg>();
 	for (const m of saved) byId.set(m.id, { ...m, at: moment(m.at).utcOffset(tz) });
 	const before = byId.size;
@@ -250,9 +285,9 @@ async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
 		null,
 		1,
 	);
-	await ensureFolder(p.app, dir);
-	if (old instanceof TFile) await v.modify(old, data);
-	else await v.create(path, data);
+	await writeArchive(p, t.postId, data);
+	const legacy = p.app.vault.getAbstractFileByPath(`${legacyArchiveDir(p)}/${t.postId}.json`);
+	if (legacy instanceof TFile) await p.app.fileManager.trashFile(legacy);
 }
 
 export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Promise<TFile[]> {

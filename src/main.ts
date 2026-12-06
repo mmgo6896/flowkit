@@ -1,3 +1,4 @@
+import { migrateChatArchive } from "./chatimport";
 import { DropProjectsModal } from "./dropprojects";
 import { AreaFoldersModal, planRepair, RepairModal } from "./areafolders";
 import { startChatWatch } from "./chatwatch";
@@ -103,6 +104,7 @@ export default class FlowKitPlugin extends Plugin {
 			await ensureTemplateHealthFields(this);
 			await this.todos.build();
 			addExplorerButton(this);
+			await migrateChatArchive(this).catch(() => 0);
 			startChatWatch(this);
 			this.registerEvent(this.app.workspace.on("layout-change", () => addExplorerButton(this)));
 			if (this.settings.explorer.smartOnStartup) window.setTimeout(() => smartExpand(this), 600);

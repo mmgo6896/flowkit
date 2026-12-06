@@ -5,7 +5,7 @@ import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
 /**
  * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
  * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
- * (every message is kept in 工具/附件/聊天记录, so nothing is lost).
+ * (every message is kept in the plugin's hidden chat-archive, so nothing is lost).
  */
 const PATTERN = /^substack-chat.*\.json$/i;
 
