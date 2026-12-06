@@ -1317,6 +1317,37 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	}
 	if (merged) msgs.push(`${merged} 个领域页的表格已更新`);
 
+	// properties nobody fills in: 备注 (empty), Status / 创建日期 on area pages, Status on collected material
+	if (!(s.done ?? []).includes("trim-properties")) {
+		let trimmed = 0;
+		const blank = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.every((x) => x == null || x === ""));
+		for (const f of p.app.vault.getMarkdownFiles()) {
+			if (isExcluded(s, f.path)) continue;
+			const kind = fileKind(p.app, s, f);
+			if (!kind) continue;
+			const front = fm(p.app, f);
+			const drop: string[] = [];
+			if ("备注" in front && blank(front["备注"])) drop.push("备注");
+			if (kind === "Area") drop.push(...[s.statusProperty, "创建日期", "愿景"].filter((k) => k in front));
+			if (kind === "Info" && s.statusProperty in front) drop.push(s.statusProperty);
+			if (!drop.length) continue;
+			await p.app.fileManager.processFrontMatter(f, (x) => drop.forEach((k) => delete x[k]));
+			trimmed++;
+		}
+		for (const k of ["Area", "Note", "Info"] as ObjectKind[]) {
+			const tf = p.app.vault.getAbstractFileByPath(objectTemplatePath(p, k));
+			if (!(tf instanceof TFile)) continue;
+			const t = await p.app.vault.read(tf);
+			let next = t.replace(/^备注:[ \t]*\n/m, "");
+			if (k === "Area") next = next.replace(new RegExp(`^${s.statusProperty}:\\n(?:  - .*\\n)*`, "m"), "").replace(/^创建日期:.*\n/m, "");
+			if (k === "Info") next = next.replace(new RegExp(`^${s.statusProperty}:\\n(?:  - .*\\n)*`, "m"), "");
+			if (next !== t) await p.app.vault.modify(tf, next);
+		}
+		(s.done ??= []).push("trim-properties");
+		await p.saveSettings();
+		if (trimmed) msgs.push(`${trimmed} 篇笔记去掉了用不到的属性（空的备注、领域页的 Status）`);
+	}
+
 	// area pages: drop the untouched "长期标准" prompt
 	let cleaned = 0;
 	for (const f of filesOfKind(p, ["Area"])) {

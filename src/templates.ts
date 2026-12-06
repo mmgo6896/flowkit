@@ -151,19 +151,19 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 			].join("\n");
 		case "Note":
 			return [
-				...front(settings, kind, ["关联领域:", "备注:"]),
+				...front(settings, kind, ["关联领域:"]),
 				"",
 				"",
 			].join("\n");
 		case "Area":
 			return [
-				...front(settings, kind, ["创建日期: \"{{date}}\"", "备注:"]),
+				...front(settings, kind, []),
 				"",
 				...areaBase(settings),
 			].join("\n");
 		case "Info":
 			return [
-				...front(settings, kind, [`${st}:`, "  - Todo", "来源:", "关联:", "创建日期: \"{{date}}\"", "备注:"]),
+				...front(settings, kind, ["来源:", "关联:", "创建日期: \"{{date}}\""]),
 				"",
 				"### 摘要",
 				"",
