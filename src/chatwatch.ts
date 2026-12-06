@@ -20,6 +20,24 @@ export function defaultWatchDir(): string {
 	}
 }
 
+/** imported files go to the system recycle bin (recoverable for a while), not deleted outright */
+async function toRecycleBin(fs: any, full: string): Promise<void> {
+	try {
+		const shell = (window as any).require("electron")?.shell;
+		if (shell?.trashItem) {
+			await shell.trashItem(full);
+			return;
+		}
+	} catch {
+		/* fall through */
+	}
+	try {
+		fs.unlinkSync(full);
+	} catch {
+		/* leave it; importing it again only refreshes what is already there */
+	}
+}
+
 export function startChatWatch(p: FlowKitPlugin) {
 	if (!Platform.isDesktopApp) return;
 	let fs: any;
@@ -59,11 +77,7 @@ export function startChatWatch(p: FlowKitPlugin) {
 				if (posts) {
 					if (!posts.length) continue;
 					const r = await importPosts(p, posts);
-					try {
-						fs.unlinkSync(full);
-					} catch {
-						/* imported again next time: only the comments refresh */
-					}
+					await toRecycleBin(fs, full);
 					new Notice(`FlowKit 已自动导入 Substack 文章\n${postSummary(r)}`, 10000);
 					const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
 					if (open) await p.app.workspace.getLeaf(false).openFile(open);
@@ -72,11 +86,7 @@ export function startChatWatch(p: FlowKitPlugin) {
 				const threads = parseSubstackChat(text, p.settings.chatTz ?? 480);
 				if (!threads.some((t) => t.messages.length)) continue;
 				const files = await importThreads(p, threads);
-				try {
-					fs.unlinkSync(full);
-				} catch {
-					/* leave it; it will be merged again harmlessly */
-				}
+				await toRecycleBin(fs, full);
 				new Notice(`FlowKit 已自动导入\n${importSummary(threads)}`, 10000);
 				if (files[0]) await p.app.workspace.getLeaf(false).openFile(files[0]);
 			}
