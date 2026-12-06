@@ -86,7 +86,8 @@ export default class FlowKitPlugin extends Plugin {
 			// creates only what is missing (folders, templates, home bases); never overwrites
 			const rn = await renameInvestArea(this);
 			if (rn) new Notice(`FlowKit：${rn}`, 8000);
-			// one-time restructuring prompts, shown one after the other
+			// one-time restructuring prompts, shown one after the other — only once all properties are read
+			await this.cacheReady();
 			const done = (this.settings.done ??= []);
 			const askArea = this.settings.dirs.area !== "" && !done.includes("area-root-prompt");
 			const askProjects = !done.includes("drop-projects") && !done.includes("drop-projects-prompt");
@@ -195,6 +196,19 @@ export default class FlowKitPlugin extends Plugin {
 		}
 		const leaf = this.app.workspace.getLeaf("tab");
 		await leaf.setViewState({ type: REPORT_VIEW, active: true });
+	}
+
+	/** resolves once Obsidian has read every note's properties (startup) */
+	cacheReady(): Promise<void> {
+		const mc: any = this.app.metadataCache;
+		if (mc.resolved) return Promise.resolve();
+		return new Promise((res) => {
+			const ref = this.app.metadataCache.on("resolved", () => {
+				this.app.metadataCache.offref(ref);
+				res();
+			});
+			window.setTimeout(res, 8000);
+		});
 	}
 
 	refreshPanels() {

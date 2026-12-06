@@ -30,10 +30,18 @@ function areaIn(p: FlowKitPlugin, links: unknown, areas: Set<string>): string | 
 	return null;
 }
 
-/** area of a source page: its own 关联, else the area most of its material points at */
+/** the area folder a path sits in (投资/… → 投资), if any */
+export function areaOfPath(p: FlowKitPlugin, path: string, areas = new Set(areaNames(p))): string | null {
+	for (const a of areas) if (path.startsWith(`${areaDir(p, a)}/`)) return a;
+	return null;
+}
+
+/** area of a source page: the area folder it sits in, its own 关联, else the area most of its material points at */
 export function areaOfSource(p: FlowKitPlugin, name: string, areas = new Set(areaNames(p))): string | null {
 	const page = p.app.metadataCache.getFirstLinkpathDest(name, "");
 	if (page) {
+		const inFolder = areaOfPath(p, page.path, areas);
+		if (inFolder) return inFolder;
 		const own = areaIn(p, fm(p.app, page)["关联"], areas);
 		if (own) return own;
 	}
@@ -41,7 +49,7 @@ export function areaOfSource(p: FlowKitPlugin, name: string, areas = new Set(are
 	for (const f of p.app.vault.getMarkdownFiles()) {
 		const front = fm(p.app, f);
 		if (!asArray(front["来源"]).some((s) => linkName(String(s)) === name)) continue;
-		const a = areaIn(p, front["关联"], areas);
+		const a = areaOfPath(p, f.path, areas) ?? areaIn(p, front["关联"], areas);
 		if (a) count.set(a, (count.get(a) ?? 0) + 1);
 	}
 	return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -51,6 +59,8 @@ export function areaOfSource(p: FlowKitPlugin, name: string, areas = new Set(are
 export function areaOfFile(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames(p))): string | null {
 	const front = fm(p.app, f);
 	if (isSourcePage(p, f)) return areaOfSource(p, f.basename, areas);
+	const here = areaOfPath(p, f.path, areas);
+	if (here) return here;
 	const own = areaIn(p, front["关联"], areas) ?? areaIn(p, front["关联领域"], areas);
 	if (own) return own;
 	for (const s of asArray(front["来源"])) {
@@ -112,7 +122,7 @@ export function planSourceFolders(p: FlowKitPlugin): SourceMove[] {
 		if (fileKind(p.app, s, f) !== "Info") continue;
 		const src = sourceOf(p, f);
 		if (!src) continue;
-		const area = areaFor(src);
+		const area = areaFor(src) ?? areaOfPath(p, f.path, areas);
 		if (!area || !p.app.metadataCache.getFirstLinkpathDest(src, "")) continue;
 		add(f, folderForMaterial(p, area, src), stripSourcePrefix(f.basename, src), `${src} 的资料`);
 	}
