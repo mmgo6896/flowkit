@@ -1,3 +1,4 @@
+import { homeFile } from "./utils";
 import { ItemView, TFile, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
@@ -335,7 +336,7 @@ export class ReportView extends ItemView {
 		void this.p.app.workspace.getLeaf("tab").openFile(f);
 	}
 	private openBase(name: string) {
-		const f = this.p.app.vault.getAbstractFileByPath(normalizePath(`${this.p.settings.dirs.home}/${name}`));
+		const f = this.p.app.vault.getAbstractFileByPath(homeFile(this.p.settings, `${name}`));
 		if (f instanceof TFile) this.openFileTab(f);
 	}
 	private fileList(parent: HTMLElement, files: { file: TFile; meta: string; tag?: string; tone?: string; title?: string }[], empty = "暂无") {

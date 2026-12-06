@@ -1,3 +1,4 @@
+import { homeFile } from "./utils";
 import { areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafolders";
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
@@ -60,7 +61,7 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): 
 	const bases: Record<string, string> = homeBases(s);
 	for (const [name, content] of Object.entries(bases)) {
 		if (name === "项目总览.base") continue; // projects are gone: things with an end date are notes in their area
-		const path = normalizePath(`${s.dirs.home}/${name}`);
+		const path = homeFile(s, `${name}`);
 		if (!p.app.vault.getAbstractFileByPath(path)) {
 			await writeFile(p.app, path, content);
 			written++;
@@ -699,7 +700,7 @@ export function planCleanup(p: FlowKitPlugin): CleanupPlan {
 	}
 	const inRoots = (path: string) => [...roots].some((r) => r && (path === r || path.startsWith(r + "/")));
 	const files = p.app.vault.getFiles().filter((f) => {
-		if (!inRoots(f.path) || f.path.startsWith(s.dirs.home + "/")) return false;
+		if (!inRoots(f.path) || (!!s.dirs.home && f.path.startsWith(s.dirs.home + "/"))) return false;
 		if (!SAMPLE_FILE.test(f.name)) return false;
 		// README only when it is the FLO.W sample one at the top of a routed folder
 		if (f.name === "README.md") return roots.has(parentPath(f.path));
@@ -908,7 +909,7 @@ export async function flattenNotes(p: FlowKitPlugin, plan: FlattenPlan) {
 		const cur = p.app.vault.getAbstractFileByPath(d.path);
 		if (cur instanceof TFolder && cur.children.length === 0) await p.app.fileManager.trashFile(cur).catch(() => undefined);
 	}
-	await writeFile(p.app, normalizePath(`${s.dirs.home}/笔记总览.base`), notesOverviewBase(s), true);
+	await writeFile(p.app, homeFile(s, `笔记总览.base`), notesOverviewBase(s), true);
 	return { moved, info };
 }
 
@@ -935,7 +936,7 @@ export function planSimplify(p: FlowKitPlugin) {
 		if (top instanceof TFolder)
 			for (const c of top.children) if (c instanceof TFile && /^全部 .+\.base$/.test(c.name)) trash.push(c);
 	}
-	const taskBase = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/任务总览.base`));
+	const taskBase = p.app.vault.getAbstractFileByPath(homeFile(s, `任务总览.base`));
 	if (taskBase instanceof TFile) trash.push(taskBase);
 	return { moves, trash, folders };
 }
@@ -983,7 +984,7 @@ export class SimplifyModal extends Modal {
 			}
 			const tdir = this.p.app.vault.getAbstractFileByPath(s.dirs.task);
 			if (tdir instanceof TFolder && allFiles(tdir).length === 0) await this.p.app.fileManager.trashFile(tdir).catch(() => undefined);
-			await writeFile(this.p.app, normalizePath(`${s.dirs.home}/项目总览.base`), projectsOverviewBase(s), true);
+			await writeFile(this.p.app, homeFile(s, `项目总览.base`), projectsOverviewBase(s), true);
 			new Notice(`完成：移动 ${n} 个文件，自动路由已关闭`);
 			this.close();
 		};
@@ -1148,7 +1149,7 @@ export class TidyModal extends Modal {
 			}
 			if (infoWork) {
 				n += await runInfoFlatten(this.p, infoPlan);
-				await writeFile(this.p.app, normalizePath(`${this.p.settings.dirs.home}/信息总览.base`), infoOverviewBase(this.p.settings), true);
+				await writeFile(this.p.app, homeFile(this.p.settings, `信息总览.base`), infoOverviewBase(this.p.settings), true);
 			}
 			if (n) new Notice(`已处理 ${n} 项`);
 			this.close();
@@ -1232,6 +1233,28 @@ export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
  * Replace every generated table on an area page (base blocks that look at this.file, with or
  * without a heading) by the single combined one. Text the user wrote is left alone.
  */
+/** 主页/ held only 顶层设计 and 总览: put them at the vault root and drop the folder */
+export async function flattenHome(p: FlowKitPlugin): Promise<string> {
+	const s = p.settings;
+	if (!s.dirs.home) return "";
+	const dir = p.app.vault.getAbstractFileByPath(normalizePath(s.dirs.home));
+	const old = s.dirs.home;
+	let moved = 0;
+	if (dir instanceof TFolder) {
+		for (const c of [...dir.children]) {
+			if (!(c instanceof TFile)) continue;
+			if (p.app.vault.getAbstractFileByPath(c.name)) continue; // name taken at the root: leave it
+			await p.app.fileManager.renameFile(c, c.name);
+			moved++;
+		}
+		if (!dir.children.length) await p.app.fileManager.trashFile(dir);
+	}
+	s.dirs.home = "";
+	if (s.startupPath?.startsWith(`${old}/`)) s.startupPath = s.startupPath.slice(old.length + 1);
+	await p.saveSettings();
+	return moved ? `「${old}」里的 ${moved} 个文件挪到了最外层` : "";
+}
+
 export function mergeAreaTables(t: string, block: string): string {
 	if (t.includes("name: 全部内容") && t.includes("file.inFolder(this.file.folder)")) {
 		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
@@ -1252,9 +1275,9 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 	const s = p.settings;
 	const msgs: string[] = [];
 	// 笔记总览 + 信息总览 → one 总览 (renamed in place so links keep working)
-	const oldNotes = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/笔记总览.base`));
-	const oldInfo = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/信息总览.base`));
-	const total = normalizePath(`${s.dirs.home}/总览.base`);
+	const oldNotes = p.app.vault.getAbstractFileByPath(homeFile(s, `笔记总览.base`));
+	const oldInfo = p.app.vault.getAbstractFileByPath(homeFile(s, `信息总览.base`));
+	const total = homeFile(s, `总览.base`);
 	if ((oldNotes instanceof TFile || oldInfo instanceof TFile) && !p.app.vault.getAbstractFileByPath(total)) {
 		const keep = oldNotes instanceof TFile ? oldNotes : (oldInfo as TFile);
 		await p.app.fileManager.renameFile(keep, total);
@@ -1263,7 +1286,7 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 		if (other && /name: (最近收藏|按来源分组)/.test(await p.app.vault.read(other))) await p.app.fileManager.trashFile(other);
 		msgs.push("笔记总览和信息总览合成了一个「总览」");
 	}
-	const notes = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/笔记总览.base`));
+	const notes = p.app.vault.getAbstractFileByPath(homeFile(s, `笔记总览.base`));
 	if (notes instanceof TFile) {
 		const t = await p.app.vault.read(notes);
 		if (t.includes("name: 交易复盘") && !t.includes("- 盈亏")) {
@@ -1271,7 +1294,7 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 			msgs.push("笔记总览的「交易复盘」视图加上了盈亏 / 仓位 / 情绪 / 犯错");
 		}
 	}
-	const trade = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/交易复盘.base`));
+	const trade = p.app.vault.getAbstractFileByPath(homeFile(s, `交易复盘.base`));
 	if (trade instanceof TFile) {
 		const t = await p.app.vault.read(trade);
 		if (t.includes('note["复盘类型"] == "交易"') && (t.match(/- type:/g) ?? []).length === 1) {
@@ -1279,7 +1302,7 @@ export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
 			msgs.push("删掉了重复的「交易复盘」表");
 		}
 	}
-	const areas = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/领域总览.base`));
+	const areas = p.app.vault.getAbstractFileByPath(homeFile(s, `领域总览.base`));
 	if (areas instanceof TFile) {
 		const t = await p.app.vault.read(areas);
 		if (/"Area"/.test(t) && (t.match(/- type:/g) ?? []).length <= 3) {
@@ -1398,7 +1421,7 @@ export async function addAreaToTopDesign(p: FlowKitPlugin, name: string) {
 }
 
 export function topDesignPath(p: FlowKitPlugin): string {
-	return normalizePath(`${p.settings.dirs.home}/顶层设计.md`);
+	return homeFile(p.settings, `顶层设计.md`);
 }
 
 export async function openTopDesign(p: FlowKitPlugin) {

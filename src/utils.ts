@@ -187,3 +187,8 @@ export function shortWhen(d: Date): string {
 	const t = d.getHours() || d.getMinutes() ? ` ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : "";
 	return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}${t}`;
 }
+
+/** a file in the home folder, or at the vault root when the home folder is "" */
+export function homeFile(s: { dirs: { home: string } }, name: string): string {
+	return normalizePath(s.dirs.home ? `${s.dirs.home}/${name}` : name);
+}

@@ -1,3 +1,4 @@
+import { homeFile } from "./utils";
 import { Modal, Notice, normalizePath, Setting, TAbstractFile, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { areaDir } from "./areafolders";
@@ -36,7 +37,7 @@ export function planDropProjects(p: FlowKitPlugin): Plan {
 		moves.push({ file: f, to: f.extension === "md" ? s.dirs.note : `${s.dirs.tool}/附件`, why: "项目文件夹里的其他文件" });
 	}
 
-	const base = p.app.vault.getAbstractFileByPath(normalizePath(`${s.dirs.home}/项目总览.base`));
+	const base = p.app.vault.getAbstractFileByPath(homeFile(s, `项目总览.base`));
 	if (base instanceof TFile) trash.push({ target: base, why: "项目总览，不再需要" });
 	const tpl = p.app.vault.getAbstractFileByPath(normalizePath(`${s.templateFolder}/项目模板.md`));
 	if (tpl instanceof TFile) trash.push({ target: tpl, why: "新建项目用的模板" });

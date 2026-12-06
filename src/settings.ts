@@ -167,7 +167,7 @@ export const DEFAULT_SETTINGS: FlowKitSettings = {
 	typeProperty: "类型",
 	statusProperty: "Status",
 	dirs: {
-		home: "主页",
+		home: "",
 		area: "领域",
 		info: "信息",
 		inbox: "Inbox",
