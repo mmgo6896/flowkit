@@ -14,6 +14,8 @@ import { readArchive, writeArchive } from "./chatimport";
  * the hidden archive (merged by comment id, so comments deleted later stay there).
  */
 
+const profile = (id: string) => (id ? `https://www.xiaohongshu.com/user/profile/${id}` : "");
+
 export function parseCsv(text: string): string[][] {
 	const rows: string[][] = [];
 	let row: string[] = [];
@@ -122,7 +124,7 @@ export function parseXhsCsv(text: string): XhsNote[] | null {
 			top: col(r, "一级评论ID"),
 			quoteId: col(r, "引用的评论ID"),
 			quoteUser: col(r, "引用的用户名称"),
-			userLink: col(r, "用户链接"),
+			userLink: col(r, "用户链接") || profile(col(r, "用户ID")),
 			subCount: num(col(r, "子评论数")),
 		});
 	}
@@ -213,6 +215,46 @@ async function archive(p: FlowKitPlugin, n: XhsNote): Promise<XhsNote> {
 	const merged: XhsNote = { ...n, body: n.body || old?.body || "", comments: [...byId.values()], rows: [...rows.values()] };
 	await writeArchive(p, key, JSON.stringify(merged));
 	return merged;
+}
+
+/** an archive written by an older version: fill in what it did not keep yet */
+function upgrade(n: XhsNote): XhsNote {
+	return {
+		...n,
+		likes: n.likes ?? null,
+		commentTotal: n.commentTotal ?? null,
+		topics: n.topics ?? [],
+		rows: n.rows ?? [],
+		comments: (n.comments ?? []).map((c) => ({ ...c, userLink: c.userLink || profile(c.userId), subCount: c.subCount ?? null })),
+	};
+}
+
+/**
+ * Rebuild the comments and the info line of 小红书 notes from the hidden archive — after an update
+ * changed the layout, without exporting again. Only the 「## 评论」 part and that one line change.
+ */
+export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-links"): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes(flag)) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const id = String(fm(p.app, f)["链接"] ?? "").match(/xiaohongshu\.com\/(?:explore|discovery\/item)\/([0-9a-f]+)/)?.[1];
+		if (!id) continue;
+		const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
+		if (!raw?.comments) continue;
+		const note = upgrade(raw);
+		const c = xhsCommentsMarkdown(note);
+		await p.app.vault.process(f, (doc) => {
+			let d = placeComments(doc, c.md, c.count);
+			// the info line keeps its export time; older notes get one
+			if (!INFO_RE.test(d)) d = placeInfo(d, infoLine(note));
+			return d;
+		});
+		n++;
+	}
+	(s.done ??= []).push(flag);
+	await p.saveSettings();
+	return n;
 }
 
 export interface XhsImportResult {
