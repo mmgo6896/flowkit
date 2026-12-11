@@ -59,6 +59,9 @@ export interface XhsComment {
 	top: string; // 一级评论ID ("" = itself first-level)
 	quoteId: string;
 	quoteUser: string;
+	userLink: string;
+	/** replies the comment has on 小红书 (子评论数), to tell whether all of them were exported */
+	subCount: number | null;
 }
 
 export interface XhsNote {
@@ -67,7 +70,12 @@ export interface XhsNote {
 	body: string;
 	link: string;
 	time: string;
+	likes: number | null;
+	commentTotal: number | null;
+	topics: string[];
 	comments: XhsComment[];
+	/** every column of every row, as exported */
+	rows: Record<string, string>[];
 }
 
 export function parseXhsCsv(text: string): XhsNote[] | null {
@@ -84,10 +92,23 @@ export function parseXhsCsv(text: string): XhsNote[] | null {
 		const nid = col(r, "笔记ID");
 		if (!nid) continue;
 		let n = notes.get(nid);
+		const num = (s: string) => (s === "" || Number.isNaN(Number(s)) ? null : Number(s));
 		if (!n) {
-			n = { id: nid, title: col(r, "笔记标题"), body: col(r, "笔记内容"), link: col(r, "笔记链接"), time: col(r, "笔记发布时间"), comments: [] };
+			n = {
+				id: nid,
+				title: col(r, "笔记标题"),
+				body: col(r, "笔记内容"),
+				link: col(r, "笔记链接"),
+				time: col(r, "笔记发布时间"),
+				likes: num(col(r, "笔记点赞量")),
+				commentTotal: num(col(r, "笔记评论量")),
+				topics: col(r, "笔记话题").split(/[,，]/).map((x) => x.trim()).filter(Boolean),
+				comments: [],
+				rows: [],
+			};
 			notes.set(nid, n);
 		}
+		n.rows.push(Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])));
 		const id = col(r, "评论ID");
 		if (!id || n.comments.some((c) => c.id === id)) continue;
 		n.comments.push({
@@ -101,6 +122,8 @@ export function parseXhsCsv(text: string): XhsNote[] | null {
 			top: col(r, "一级评论ID"),
 			quoteId: col(r, "引用的评论ID"),
 			quoteUser: col(r, "引用的用户名称"),
+			userLink: col(r, "用户链接"),
+			subCount: num(col(r, "子评论数")),
 		});
 	}
 	return [...notes.values()];
@@ -124,7 +147,7 @@ function commentText(c: XhsComment): string {
 export function xhsCommentsMarkdown(n: XhsNote): { md: string; count: number } {
 	const at = (s: string) => (s ? moment(s, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"]) : null);
 	const msg = (c: XhsComment): RMsg => ({
-		name: [c.user, c.ip].filter(Boolean).join(" · ") + (c.likes ? ` ♡${c.likes}` : ""),
+		name: [c.userLink ? `[${c.user.replace(/[[\]]/g, "")}](${c.userLink})` : c.user, c.ip].filter(Boolean).join(" · ") + (c.likes ? ` ♡${c.likes}` : ""),
 		isAuthor: false,
 		at: at(c.time),
 		text: commentText(c),
@@ -136,7 +159,10 @@ export function xhsCommentsMarkdown(n: XhsNote): { md: string; count: number } {
 	const topIds = new Set(tops.map((c) => c.id));
 	const roots: RMsg[] = tops.map((t) => {
 		const m = msg(t);
-		m.kids = n.comments.filter((c) => c.top === t.id).sort(byTime).map(msg);
+		const kids = n.comments.filter((c) => c.top === t.id).sort(byTime);
+		m.kids = kids.map(msg);
+		// 小红书 says there are more replies than were exported (usually ones not expanded)
+		if (t.subCount != null && t.subCount > kids.length) m.text += `\n\n*还有 ${t.subCount - kids.length} 条回复没有导出*`;
 		return m;
 	});
 	// replies whose first-level comment is missing from the export: show them on their own
@@ -144,6 +170,26 @@ export function xhsCommentsMarkdown(n: XhsNote): { md: string; count: number } {
 	if (!roots.length) return { md: "", count: 0 };
 	const md = renderThread(roots, { days: false, burstMinutes: -1, timeInTitle: true, stamp: (t) => t.format("M/D HH:mm") });
 	return { md, count: n.comments.length };
+}
+
+/** 「发布于 11/20 07:57 · 点赞 1 · 评论 9（导出 9）」: the counts as they were at export time */
+export function infoLine(n: XhsNote): string {
+	const parts: string[] = [];
+	const t = n.time ? moment(n.time, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"]) : null;
+	if (t?.isValid()) parts.push(`发布于 ${t.format("YYYY-MM-DD HH:mm")}`);
+	if (n.likes != null) parts.push(`点赞 ${n.likes}`);
+	const got = n.comments.length;
+	if (n.commentTotal != null) parts.push(`评论 ${n.commentTotal}${n.commentTotal !== got ? `（导出 ${got}）` : ""}`);
+	parts.push(`导出于 ${moment().format("YYYY-MM-DD HH:mm")}`);
+	return `*${parts.join(" · ")}*`;
+}
+
+const INFO_RE = /^\*发布于[^\n]*导出于[^\n]*\*[ \t]*$/m;
+
+function placeInfo(doc: string, line: string): string {
+	if (INFO_RE.test(doc)) return doc.replace(INFO_RE, line);
+	const fmEnd = doc.match(/^---\n[\s\S]*?\n---\n?/)?.[0] ?? "";
+	return `${fmEnd}${line}\n\n${doc.slice(fmEnd.length).replace(/^\n+/, "")}`;
 }
 
 function findNote(p: FlowKitPlugin, n: XhsNote): TFile | null {
@@ -160,7 +206,11 @@ async function archive(p: FlowKitPlugin, n: XhsNote): Promise<XhsNote> {
 	const byId = new Map<string, XhsComment>();
 	for (const c of old?.comments ?? []) byId.set(c.id, c);
 	for (const c of n.comments) byId.set(c.id, c);
-	const merged: XhsNote = { ...n, body: n.body || old?.body || "", comments: [...byId.values()] };
+	const rowKey = (r: Record<string, string>) => r["评论ID"] ?? JSON.stringify(r);
+	const rows = new Map<string, Record<string, string>>();
+	for (const r of old?.rows ?? []) rows.set(rowKey(r), r);
+	for (const r of n.rows) rows.set(rowKey(r), r);
+	const merged: XhsNote = { ...n, body: n.body || old?.body || "", comments: [...byId.values()], rows: [...rows.values()] };
 	await writeArchive(p, key, JSON.stringify(merged));
 	return merged;
 }
@@ -169,17 +219,20 @@ export interface XhsImportResult {
 	created: TFile[];
 	updated: TFile[];
 	comments: number;
+	/** 小红书 showed more comments than were exported */
+	short: number;
 }
 
 export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<XhsImportResult> {
-	const res: XhsImportResult = { created: [], updated: [], comments: 0 };
+	const res: XhsImportResult = { created: [], updated: [], comments: 0, short: 0 };
 	for (const n of notes) {
 		await archive(p, n).catch(() => n);
 		const c = xhsCommentsMarkdown(n);
 		res.comments += n.comments.length;
+		if (n.commentTotal != null && n.commentTotal > n.comments.length) res.short += n.commentTotal - n.comments.length;
 		const existing = findNote(p, n);
 		if (existing) {
-			await p.app.vault.process(existing, (doc) => placeComments(doc, c.md, c.count));
+			await p.app.vault.process(existing, (doc) => placeInfo(placeComments(doc, c.md, c.count), infoLine(n)));
 			res.updated.push(existing);
 			continue;
 		}
@@ -190,7 +243,7 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 			...(n.link ? [`链接: "${n.link}"`] : []),
 			"---",
 		].join("\n");
-		const doc = placeComments(`${yaml}\n${postBody(n)}`, c.md, c.count);
+		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${postBody(n)}`, c.md, c.count);
 		const folder = p.settings.dirs.note || "笔记";
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
@@ -204,5 +257,6 @@ export function xhsSummary(r: XhsImportResult): string {
 	if (r.created.length) parts.push(`新增 ${r.created.length} 篇小红书笔记`);
 	if (r.updated.length) parts.push(`更新 ${r.updated.length} 篇的评论`);
 	parts.push(`共 ${r.comments} 条评论`);
+	parts.push(r.short ? `比小红书显示的少 ${r.short} 条，可能有回复没展开，或评论被删除` : "和小红书显示的评论数对得上");
 	return parts.join("；");
 }
