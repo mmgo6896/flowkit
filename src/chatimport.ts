@@ -9,6 +9,7 @@ import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
 import { renderThread, RMsg } from "./chatrender";
 import { importPosts, parsePostExport, postSummary } from "./postimport";
+import { importXhs, parseXhsCsv, xhsSummary } from "./xhsimport";
 
 /**
  * Import a Substack chat thread from the JSON the page itself loads
@@ -455,14 +456,14 @@ export class ChatImportModal extends Modal {
 	}
 	onOpen() {
 		const { contentEl } = this;
-		this.titleEl.setText("导入 Substack（聊天记录 / 文章 JSON）");
+		this.titleEl.setText("导入 Substack 聊天 / 文章，或小红书评论 CSV");
 		contentEl.createEl("p", {
 			cls: "setting-item-description",
 			text: "把开发者工具里复制的响应粘贴进来，或选择保存好的 .json 文件。可以一次放多段（同一个帖子的多页），会自动合并去重；同一个帖子再次导入只更新「原文」。",
 		});
 		const ta = contentEl.createEl("textarea", { cls: "fk-import-text", attr: { rows: "8", placeholder: '{ "post": …, "replies": [ … ] }' } });
 		ta.addEventListener("input", () => (this.text = ta.value));
-		const file = contentEl.createEl("input", { attr: { type: "file", accept: ".json,.txt,application/json", multiple: "" } });
+		const file = contentEl.createEl("input", { attr: { type: "file", accept: ".json,.txt,.csv,application/json,text/csv", multiple: "" } });
 		file.addClass("fk-import-file");
 		file.addEventListener("change", async () => {
 			const parts: string[] = [];
@@ -487,6 +488,15 @@ export class ChatImportModal extends Modal {
 				.setButtonText("导入")
 				.setCta()
 				.onClick(async () => {
+					const xhs = parseXhsCsv(this.text);
+					if (xhs?.length) {
+						const r = await importXhs(this.plugin, xhs);
+						new Notice(xhsSummary(r), 10000);
+						this.close();
+						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
+						if (open) await this.app.workspace.getLeaf(false).openFile(open);
+						return;
+					}
 					const posts = parsePostExport(this.text, this.plugin.settings.chatTz ?? 480);
 					if (posts?.length) {
 						const r = await importPosts(this.plugin, posts);

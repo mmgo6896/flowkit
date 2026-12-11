@@ -2,13 +2,14 @@ import { Notice, Platform } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
 import { importPosts, parsePostExport, postSummary } from "./postimport";
+import { importXhs, parseXhsCsv, xhsSummary } from "./xhsimport";
 
 /**
  * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
  * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
  * (every message is kept in the plugin's hidden chat-archive, so nothing is lost).
  */
-const PATTERN = /^substack[-_].*\.json$/i;
+const PATTERN = /^substack[-_].*\.json$|评论数据.*\.csv$/i;
 
 export function defaultWatchDir(): string {
 	try {
@@ -69,8 +70,21 @@ export function startChatWatch(p: FlowKitPlugin) {
 					// still being written? wait for the next tick
 					const st = fs.statSync(full);
 					if (Date.now() - st.mtimeMs < 1500) continue;
-					text = fs.readFileSync(full, "utf8");
+					const buf: Uint8Array = fs.readFileSync(full);
+					text = new TextDecoder("utf-8").decode(buf);
+					// some Chinese tools write CSV in GBK
+					if (/\.csv$/i.test(n) && text.includes("\uFFFD")) text = new TextDecoder("gbk").decode(buf);
 				} catch {
+					continue;
+				}
+				const xhs = /\.csv$/i.test(n) ? parseXhsCsv(text) : null;
+				if (xhs) {
+					if (!xhs.length) continue;
+					const r = await importXhs(p, xhs);
+					await toRecycleBin(fs, full);
+					new Notice(`FlowKit 已自动导入小红书评论\n${xhsSummary(r)}`, 10000);
+					const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
+					if (open) await p.app.workspace.getLeaf(false).openFile(open);
 					continue;
 				}
 				const posts = parsePostExport(text, p.settings.chatTz ?? 480);
