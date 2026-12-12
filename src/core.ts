@@ -38,6 +38,13 @@ export function statusValue(v: string): string[] {
 export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false, startup = false): Promise<number> {
 	const s = p.settings;
 	if (startup && (s.done ?? []).includes("vault-seeded")) return 0;
+	// at startup: never write template files (built-in ones are used when a file is missing)
+	if (startup) {
+		for (const f of [s.dirs.home, s.dirs.area, s.capture.dailyFolder, s.dirs.note]) if (f) await ensureFolder(p.app, f);
+		(s.done ??= []).push("vault-seeded");
+		await p.saveSettings();
+		return 0;
+	}
 	const folders = new Set<string>([
 		s.dirs.home, s.dirs.area, s.capture.dailyFolder,
 		...(attachmentFolderSetting(p) ? [] : [s.dirs.tool]),
@@ -1443,16 +1450,29 @@ const OLD_TEMPLATE_NAMES: Record<string, string | null> = {
 };
 
 /** one-time: 工具/FlowKit/模板/对象默认模板/笔记.md … → 工具/模板/笔记模板.md …  Returns files moved. */
+/**
+ * Follow the template folder when you moved it (工具/模板 → 附件/模板): find 日笔记模板.md and use its
+ * folder. When there is none, the built-in templates are used and nothing is created.
+ */
+export async function findTemplateFolder(p: FlowKitPlugin): Promise<string | null> {
+	const s = p.settings;
+	if (p.app.vault.getAbstractFileByPath(normalizePath(s.templateFolder)) instanceof TFolder) return null;
+	const marker = p.app.vault.getMarkdownFiles().find((f) => f.basename === "日笔记模板" && !f.path.startsWith(".trash/"));
+	const dir = marker?.parent?.path;
+	if (!dir || dir === "/" || dir === s.templateFolder) return null;
+	s.templateFolder = dir;
+	await p.saveSettings();
+	return dir;
+}
+
 export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	const oldRoot = s.templateFolder;
 	if (oldRoot === NEW_TEMPLATE_DIR) return 0;
 	const root = p.app.vault.getAbstractFileByPath(normalizePath(oldRoot));
-	if (!(root instanceof TFolder)) {
-		s.templateFolder = NEW_TEMPLATE_DIR;
-		await p.saveSettings();
-		return 0;
-	}
+	// a folder you moved or deleted: leave it (findTemplateFolder follows a move)
+	if (!(root instanceof TFolder)) return 0;
+	if (!/(^|\/)FLO\.W|模板\/(对象|周期)/.test(oldRoot) && !Object.keys(OLD_TEMPLATE_NAMES).some((rel) => p.app.vault.getAbstractFileByPath(normalizePath(`${oldRoot}/${rel}`)))) return 0;
 	await ensureFolder(p.app, NEW_TEMPLATE_DIR);
 	let n = 0;
 	for (const [rel, name] of Object.entries(OLD_TEMPLATE_NAMES)) {

@@ -13,7 +13,7 @@ import { rerenderXhsNotes } from "./xhsimport";
 import { moveToAttachmentFolder } from "./localimages";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -109,6 +109,7 @@ export default class FlowKitPlugin extends Plugin {
 		}, { capture: true });
 
 		this.app.workspace.onLayoutReady(async () => {
+			await findTemplateFolder(this).catch(() => null);
 			const moved = await flattenTemplates(this);
 			if (moved) new Notice(`FlowKit：模板已整理到「工具/模板」（${moved} 个）`);
 			// creates only what is missing (folders, templates, home bases); never overwrites
