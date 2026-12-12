@@ -1,5 +1,5 @@
 import { moment } from "./moment";
-import { normalizePath, requestUrl, TFile } from "obsidian";
+import { normalizePath, requestUrl, TAbstractFile, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { ensureFolder, sanitizeFileName } from "./utils";
 
@@ -13,8 +13,45 @@ import { ensureFolder, sanitizeFileName } from "./utils";
 export const isRemote = (u: string) => /^https?:\/\//i.test(u);
 
 /** 工具/附件, or 工具/附件/<who> so each source keeps its pictures together */
+/** Obsidian's own 「附件默认存放路径」 when it names a fixed folder (not the vault root, not "next to the note") */
+export function attachmentFolderSetting(p: FlowKitPlugin): string | null {
+	const v = String((p.app.vault as any).getConfig?.("attachmentFolderPath") ?? "").trim();
+	if (!v || v === "/" || v.startsWith(".")) return null;
+	return normalizePath(v);
+}
+
+/**
+ * When Obsidian has its own attachment folder, move what FlowKit put in 工具/附件 there (links in
+ * notes follow), and remove the emptied folders.
+ */
+export async function moveToAttachmentFolder(p: FlowKitPlugin): Promise<number> {
+	const target = attachmentFolderSetting(p);
+	const old = normalizePath(`${p.settings.dirs.tool}/附件`);
+	if (!target || target === old) return 0;
+	const root = p.app.vault.getAbstractFileByPath(old);
+	if (!(root instanceof TFolder)) return 0;
+	let n = 0;
+	const files = p.app.vault.getFiles().filter((f) => f.path.startsWith(`${old}/`));
+	for (const f of files) {
+		const dest = normalizePath(`${target}/${f.path.slice(old.length + 1)}`);
+		if (p.app.vault.getAbstractFileByPath(dest)) continue;
+		const dir = dest.split("/").slice(0, -1).join("/");
+		if (dir && !p.app.vault.getAbstractFileByPath(dir)) await p.app.vault.createFolder(dir).catch(() => {});
+		await p.app.fileManager.renameFile(f, dest);
+		n++;
+	}
+	// remove folders left empty (deepest first); 工具 itself too if nothing else is in it
+	const empty = (fo: TAbstractFile | null): fo is TFolder => fo instanceof TFolder && fo.children.length === 0;
+	const dirs = [...new Set(files.map((f) => f.path.split("/").slice(0, -1).join("/")))].sort((a, b) => b.length - a.length);
+	for (const d of [...dirs, old, p.settings.dirs.tool]) {
+		const fo = p.app.vault.getAbstractFileByPath(d);
+		if (empty(fo)) await p.app.vault.delete(fo, true).catch(() => {});
+	}
+	return n;
+}
+
 export function attachmentDir(p: FlowKitPlugin, who?: string): string {
-	const base = `${p.settings.dirs.tool}/附件`;
+	const base = attachmentFolderSetting(p) ?? `${p.settings.dirs.tool}/附件`;
 	const sub = who ? sanitizeFileName(who) : "";
 	return normalizePath(sub ? `${base}/${sub}` : base);
 }

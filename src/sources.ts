@@ -1,3 +1,4 @@
+import { attachmentDir } from "./localimages";
 import { kindFromValue, kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { FuzzySuggestModal, TFile, TFolder, normalizePath } from "obsidian";
@@ -120,7 +121,7 @@ export function planInfoFlatten(p: FlowKitPlugin): InfoFlattenPlan {
 	const taken = new Set(root.children.filter((c) => c instanceof TFile).map((c) => c.name));
 	const handle = (c: TFile, nested: boolean) => {
 		if (c.extension !== "md") {
-			if (nested) plan.assets.push({ file: c, to: `${s.dirs.tool}/附件` });
+			if (nested) plan.assets.push({ file: c, to: attachmentDir(p) });
 			return;
 		}
 		let src = sourceNames(p, c)[0];

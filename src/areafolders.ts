@@ -1,3 +1,4 @@
+import { attachmentDir } from "./localimages";
 import { Modal, Notice, normalizePath, Setting, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { areaNames, filesOfKind } from "./core";
@@ -248,7 +249,7 @@ export function planAreaFolders(p: FlowKitPlugin): { moves: AreaMove[]; leftover
 			} else if (f.extension === "md") {
 				const area = areaOfFile(p, f, areas);
 				push({ file: f, to: area ? to(area) : s.dirs.note, why: area ? "资料" : "还没归领域，先放笔记" });
-			} else push({ file: f, to: `${s.dirs.tool}/附件`, why: "附件" });
+			} else push({ file: f, to: attachmentDir(p), why: "附件" });
 		}
 	}
 
@@ -263,7 +264,7 @@ export function planAreaFolders(p: FlowKitPlugin): { moves: AreaMove[]; leftover
 		const material = kind === "Info" || (f.extension === "md" && isSourcePage(p, f));
 		if (!inInfo && !material) continue;
 		if (f.extension !== "md") {
-			push({ file: f, to: `${s.dirs.tool}/附件`, why: "附件" });
+			push({ file: f, to: attachmentDir(p), why: "附件" });
 			continue;
 		}
 		const area = areaOfFile(p, f, areas);

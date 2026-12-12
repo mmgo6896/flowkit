@@ -10,6 +10,7 @@ import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
 import { rerenderXhsNotes } from "./xhsimport";
+import { moveToAttachmentFolder } from "./localimages";
 import { ACTIONS, actionById } from "./actions";
 import {
 	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
@@ -133,6 +134,8 @@ export default class FlowKitPlugin extends Plugin {
 			await tidyAreaPages(this).catch(() => 0);
 			if (await addHealthBlock(this).catch(() => false)) new Notice("FlowKit：健康页加上了最近 30 天的身体数据", 6000);
 			await leadingLine(this).catch(() => 0);
+			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
+			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			const xr = await rerenderXhsNotes(this).catch(() => 0);
 			if (xr) new Notice(`FlowKit：${xr} 篇小红书笔记的评论按新格式重排了（名字可点开主页）`, 7000);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
@@ -160,7 +163,7 @@ export default class FlowKitPlugin extends Plugin {
 			const dropped = await dropOverview(this).catch(() => "");
 			if (dropped) new Notice(`FlowKit：${dropped}`, 6000);
 			if (up) new Notice(`FlowKit：${up}`);
-			const n = await setupVault(this);
+			const n = await setupVault(this, false, true);
 			await ensureTemplateHealthFields(this);
 			await this.todos.build();
 			addExplorerButton(this);

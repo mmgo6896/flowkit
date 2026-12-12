@@ -5,6 +5,7 @@ import type { TAbstractFile } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
+import { attachmentFolderSetting } from "./localimages";
 import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
@@ -29,11 +30,18 @@ export function statusValue(v: string): string[] {
 
 /* ================= vault setup ================= */
 
-export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): Promise<number> {
+/**
+ * Create FlowKit's folders and template files. At startup this happens only the first time: a
+ * folder or template you deleted afterwards stays deleted (FlowKit falls back to its built-in
+ * templates). The 「初始化库结构」 command always runs it.
+ */
+export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false, startup = false): Promise<number> {
 	const s = p.settings;
+	if (startup && (s.done ?? []).includes("vault-seeded")) return 0;
 	const folders = new Set<string>([
-		s.dirs.home, s.dirs.area, s.dirs.tool, `${s.dirs.tool}/附件`,
-		s.templateFolder, s.capture.dailyFolder,
+		s.dirs.home, s.dirs.area, s.capture.dailyFolder,
+		...(attachmentFolderSetting(p) ? [] : [s.dirs.tool]),
+		s.templateFolder,
 	]);
 	folders.add(s.dirs.note);
 	if (s.layout !== "area-folders") folders.add(s.dirs.info);
@@ -67,6 +75,10 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false): 
 			await writeFile(p.app, path, content);
 			written++;
 		}
+	}
+	if (startup) {
+		(s.done ??= []).push("vault-seeded");
+		await p.saveSettings();
 	}
 	return written;
 }
