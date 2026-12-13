@@ -20,7 +20,7 @@ async function profileCard(p: FlowKitPlugin, name: string, notes: TFile[]): Prom
 		const id = xhsNoteId(p, f);
 		if (!id) continue;
 		const n = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
-		if (n?.detail?.author === name) return authorCard(n.detail).replace(/^> \[!quote\]- /, "> [!quote]+ ");
+		if (n?.detail?.author === name) return authorCard(n.detail).replace(/^> \[!blogger\]- /, "> [!blogger]+ ");
 	}
 	return "";
 }

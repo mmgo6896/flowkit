@@ -249,7 +249,7 @@ export function cleanSocial(input: string, opts: CleanOptions): { text: string; 
 			if (!body) return;
 			if (idx === 0) {
 				out.push(body, "");
-				if (bl.time) out.push(`*发布于 ${when(bl.time)}*`, "");
+				if (bl.time) out.push(`<span class="fk-meta">发布于 ${when(bl.time)}</span>`, "");
 				return;
 			}
 			comments.push(toMsg(bl, "匿名"));

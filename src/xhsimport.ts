@@ -297,7 +297,7 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 		const kids = n.comments.filter((c) => c.top === t.id).sort(byTime);
 		m.kids = kids.map(msg);
 		// 小红书 says there are more replies than were exported (usually ones not expanded)
-		if (t.subCount != null && t.subCount > kids.length) m.text += `\n\n*还有 ${t.subCount - kids.length} 条回复没有导出*`;
+		if (t.subCount != null && t.subCount > kids.length) m.text += `\n\n<span class="fk-meta">还有 ${t.subCount - kids.length} 条回复没有导出</span>`;
 		return m;
 	});
 	// replies whose first-level comment is missing from the export: show them on their own
@@ -335,20 +335,20 @@ export function infoLine(n: XhsNote, tz = 480): string {
 	// the moment these numbers were taken: 社媒助手's 采集时间 when there is one
 	const taken = d?.raw?.["采集时间"] ? moment(d.raw["采集时间"], FMT) : null;
 	parts.push(`导出于 ${(taken?.isValid() ? taken : moment()).format("YYYY-MM-DD HH:mm")}`);
-	return `*${parts.join(" · ")}*`;
+	return `<span class="fk-meta">${parts.join(" · ")}</span>`;
 }
 
 /** the 博主 card: name (opens the profile), followers, likes, 小红书号 and bio; folded by default */
 export function authorCard(d: XhsDetail): string {
 	const name = d.authorLink ? `[${d.author.replace(/[[\]]/g, "")}](${d.authorLink})` : d.author;
-	const head = [`博主 · ${name}`, d.fans != null ? `粉丝 ${d.fans}` : "", d.liked != null ? `获赞与收藏 ${d.liked}` : ""].filter(Boolean).join(" · ");
-	const lines = [`> [!quote]- ${head}`];
+	const stats = [d.fans != null ? `粉丝 ${d.fans}` : "", d.liked != null ? `获赞与收藏 ${d.liked}` : ""].filter(Boolean).join(" · ");
+	const lines = [`> [!blogger]- **${name}**${stats ? ` *${stats}*` : ""}`];
 	if (d.redId) lines.push(`> 小红书号 ${d.redId}`);
 	if (d.bio) lines.push(...(d.redId ? [">"] : []), ...d.bio.split(/\n+/).map((l) => `> ${xhsEmoji(l.trim())}`));
 	return lines.join("\n");
 }
 
-const CARD_RE = /^> \[!quote\]-? 博主 · [^\n]*(?:\n>[^\n]*)*\n?/m;
+const CARD_RE = /^> \[!(?:blogger\][-+]?|quote\][-+]? 博主 · )[^\n]*(?:\n>[^\n]*)*\n?/m;
 
 function placeCard(doc: string, card: string): string {
 	if (CARD_RE.test(doc)) return doc.replace(CARD_RE, `${card}\n`);
@@ -358,7 +358,8 @@ function placeCard(doc: string, card: string): string {
 	return `${fmEnd}${card}\n\n${doc.slice(fmEnd.length).replace(/^\n+/, "")}`;
 }
 
-const INFO_RE = /^\*发布于[^\n]*导出于[^\n]*\*[ \t]*$/m;
+/** the info line: 「<span class="fk-meta">发布于 … 导出于 …</span>」 (older versions wrote it in *italics*) */
+const INFO_RE = /^(?:\*|<span class="fk-meta">)发布于[^\n]*导出于[^\n]*(?:\*|<\/span>)[ \t]*$/m;
 
 function placeInfo(doc: string, line: string): string {
 	if (INFO_RE.test(doc)) return doc.replace(INFO_RE, line);
@@ -419,7 +420,7 @@ export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boole
 	const c = xhsCommentsMarkdown(note, authorOfNote(p, f) || note.detail?.author || "");
 	await p.app.vault.process(f, (doc) => {
 		let d = placeComments(doc, c.md, c.count);
-		if (note.detail?.author && !CARD_RE.test(d)) d = placeCard(d, authorCard(note.detail));
+		if (note.detail?.author) d = placeCard(d, authorCard(note.detail));
 		// the info line keeps its export time; older notes get one
 		if (!INFO_RE.test(d)) d = placeInfo(d, infoLine(note));
 		return d;
@@ -427,7 +428,34 @@ export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boole
 	return true;
 }
 
-export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-threads-1"): Promise<number> {
+/**
+ * Notes written before the page polish: the *italic* info line becomes a quiet meta line, the 博主
+ * card its own callout, and pictures on separate lines one paragraph (a grid). Source pages too.
+ */
+export async function polishXhsPages(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("xhs-polish-1")) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const t = await p.app.vault.cachedRead(f);
+		if (!/^\*发布于[^\n]*\*[ \t]*$|^> \[!quote\][-+]? 博主 · /m.test(t) && !(xhsNoteId(p, f) && /^!\[\[[^\]\n]+\]\][ \t]*\n!\[\[/m.test(t))) continue;
+		await p.app.vault.process(f, (x) => {
+			let y = x.replace(/^\*(发布于[^\n]*)\*[ \t]*$/gm, '<span class="fk-meta">$1</span>');
+			y = y.replace(/^> \[!quote\]([-+]?) 博主 · ([^\n]*?)((?: · (?:粉丝|获赞与收藏) [^\n·]+)*)[ \t]*$/gm, (_m, fold, name, stats) => {
+				const st = String(stats).replace(/^ · /, "");
+				return `> [!blogger]${fold} **${name}**${st ? ` *${st}*` : ""}`;
+			});
+			if (xhsNoteId(p, f)) y = y.replace(/^(?:!\[\[[^\]\n]+\]\][ \t]*\n)+!\[\[[^\]\n]+\]\][ \t]*$/gm, (block) => block.split(/\n/).map((l) => l.trim()).join(" "));
+			return y;
+		});
+		n++;
+	}
+	(s.done ??= []).push("xhs-polish-1");
+	await p.saveSettings();
+	return n;
+}
+
+export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-threads-2"): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes(flag)) return 0;
 	let n = 0;
@@ -503,7 +531,8 @@ function placePictures(doc: string, embeds: string[]): string {
 	if (!embeds.length) return doc;
 	const missing = embeds.filter((e) => !doc.includes(e));
 	if (!missing.length) return doc;
-	const block = missing.join("\n");
+	// one line: in reading view several pictures in one paragraph show as a grid
+	const block = missing.join(" ");
 	const m = doc.match(/^## 评论[^\n]*$/m);
 	if (!m) return `${doc.replace(/\s+$/, "")}\n\n${block}\n`;
 	const head = doc.slice(0, m.index!).replace(/\s+$/, "");
@@ -531,7 +560,7 @@ export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): 
 		// a followed blogger's page shows their latest profile card
 		const page = d.author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(d.author)) : null;
 		if (page) {
-			const card = authorCard(d).replace(/^> \[!quote\]- /, "> [!quote]+ ");
+			const card = authorCard(d).replace(/^> \[!blogger\]- /, "> [!blogger]+ ");
 			await p.app.vault.process(page, (doc) => (CARD_RE.test(doc) ? doc.replace(CARD_RE, `${card}\n`) : `${card}\n\n${doc.replace(/^\n+/, "")}`));
 		}
 		const pics = await notePictures(p, n);

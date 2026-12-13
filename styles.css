@@ -723,3 +723,66 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	border-radius: 0 6px 6px 0;
 }
 .callout[data-callout="chat"][data-callout-metadata~="thread"]:not(.callout .callout):has(> .callout-title code) { padding: 0.45em 0.7em; margin-left: -0.7em; border-radius: 6px; }
+
+/* ---------- quiet meta lines (no fake italics on Chinese) ---------- */
+.fk-meta {
+	font-style: normal;
+	font-size: var(--font-ui-small);
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.01em;
+}
+
+/* ---------- 博主 card (> [!blogger]): same quiet language as the comments ---------- */
+.callout[data-callout="blogger"] {
+	--callout-color: var(--fk-accent-rgb);
+	background: transparent;
+	border: 0;
+	border-left: 2px solid var(--background-modifier-border);
+	border-radius: 0;
+	box-shadow: none;
+	mix-blend-mode: normal;
+	padding: 0.15em 0 0.15em 0.9em;
+	margin: 0.2em 0 1.4em;
+}
+.callout[data-callout="blogger"] .callout-icon { display: none; }
+.callout[data-callout="blogger"] > .callout-title { padding: 0; gap: 0.3em; color: var(--text-normal); }
+.callout[data-callout="blogger"] .callout-title-inner { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.55em; font-weight: 400; }
+.callout[data-callout="blogger"] .callout-title-inner strong { font-weight: 650; }
+.callout[data-callout="blogger"] .callout-title-inner a.external-link { color: inherit; text-decoration: none; background-image: none; padding-right: 0; }
+.callout[data-callout="blogger"] .callout-title-inner a.external-link::after { display: none !important; }
+.callout[data-callout="blogger"] .callout-title-inner a.external-link:hover { text-decoration: underline; }
+.callout[data-callout="blogger"] .callout-title-inner em { font-style: normal; font-size: var(--font-ui-small); color: var(--text-faint); }
+.callout[data-callout="blogger"] .callout-fold { color: var(--text-faint); padding: 0; }
+.callout[data-callout="blogger"] > .callout-content { padding: 0.3em 0 0; color: var(--text-muted); font-size: 0.94em; line-height: 1.7; }
+.callout[data-callout="blogger"] > .callout-content p { margin: 0.15em 0; }
+
+/* ---------- pictures in notes (reading view) ---------- */
+/* one picture: at most about half a screen tall, never cropped */
+.markdown-rendered .image-embed img {
+	max-height: 56vh;
+	width: auto;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	cursor: zoom-in;
+}
+/* several pictures in one paragraph: a grid — 2 side by side, 3 or more in square tiles */
+.markdown-preview-section > div > p:has(> .image-embed + .image-embed) {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 6px;
+	max-width: 640px;
+}
+.markdown-preview-section > div > p:has(> .image-embed + .image-embed):not(:has(> .image-embed + .image-embed + .image-embed)) {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.markdown-preview-section > div > p:has(> .image-embed + .image-embed) > .image-embed { margin: 0; display: block; }
+.markdown-preview-section > div > p:has(> .image-embed + .image-embed) > .image-embed img {
+	width: 100%;
+	height: 100%;
+	max-height: none;
+	aspect-ratio: 1;
+	object-fit: cover;
+	border-radius: 6px;
+	display: block;
+}
