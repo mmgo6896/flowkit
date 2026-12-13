@@ -1,8 +1,7 @@
 import { Notice, TFile, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { areaNames, ChoiceModal } from "./core";
-import { sourcePageContent } from "./sources";
-import { asArray, ensureFolder, fm, isExcluded, sanitizeFileName } from "./utils";
+import { bloggerPageContent } from "./sources";
+import { BLOGGER_DIR, asArray, ensureFolder, fm, isBloggerPage, isExcluded, isSourceByPlace, sanitizeFileName } from "./utils";
 import { readArchive } from "./chatimport";
 import { authorCard, authorOfNote, rerenderXhsNote, xhsNoteId, type XhsNote } from "./xhsimport";
 
@@ -25,28 +24,112 @@ async function profileCard(p: FlowKitPlugin, name: string, notes: TFile[]): Prom
 	return "";
 }
 
-export async function followBlogger(p: FlowKitPlugin, name: string, area: string): Promise<TFile | null> {
+/** 小红书 if any of their notes comes from there, Substack likewise */
+function platformOf(p: FlowKitPlugin, notes: TFile[]): string {
+	const links = notes.map((f) => String(fm(p.app, f)["链接"] ?? ""));
+	if (links.some((l) => /xiaohongshu\.com/.test(l))) return "小红书";
+	if (links.some((l) => /substack\.com/.test(l))) return "Substack";
+	return "";
+}
+
+/**
+ * Make a person's page in 博主/ (their card, 平台 · 可信度 · 定位, 我的评价, everything of theirs).
+ * Their notes stay where they are; the 来源 links connect both ways.
+ */
+export async function followBlogger(p: FlowKitPlugin, name: string): Promise<TFile | null> {
 	const clean = sanitizeFileName(name);
 	if (!clean) return null;
-	const dir = normalizePath(`${area}/${clean}`);
-	const pagePath = `${dir}/${clean}.md`;
-	await ensureFolder(p.app, dir);
-	const notes = p.app.vault.getMarkdownFiles().filter((f) => !isExcluded(p.settings, f.path) && f.path !== pagePath && noteAuthor(p, f) === name);
-	let page = p.app.vault.getAbstractFileByPath(pagePath);
-	if (!(page instanceof TFile)) {
-		const card = await profileCard(p, name, notes);
-		page = await p.app.vault.create(pagePath, `${card ? `${card}\n\n` : ""}${sourcePageContent(p, clean, "", pagePath).replace(/^\n/, "")}`);
+	const path = normalizePath(`${BLOGGER_DIR}/${clean}.md`);
+	const existing = p.app.vault.getAbstractFileByPath(path);
+	if (existing instanceof TFile) return existing;
+	await ensureFolder(p.app, BLOGGER_DIR);
+	await ensureBloggerIndex(p);
+	const notes = p.app.vault.getMarkdownFiles().filter((f) => !isExcluded(p.settings, f.path) && f.path !== path && noteAuthor(p, f) === name);
+	const card = await profileCard(p, name, notes);
+	const page = await p.app.vault.create(path, bloggerPageContent(p, clean, card, platformOf(p, notes)));
+	new Notice(`已为「${name}」建档案：${path}。他的 ${notes.length} 篇内容留在原处，档案页会自动列出。`, 8000);
+	return page;
+}
+
+/** 博主/博主.md: everyone at a glance — 平台, 可信度, 定位, when you last touched their page */
+export async function ensureBloggerIndex(p: FlowKitPlugin): Promise<void> {
+	const path = `${BLOGGER_DIR}/${BLOGGER_DIR}.md`;
+	if (p.app.vault.getAbstractFileByPath(path)) return;
+	await ensureFolder(p.app, BLOGGER_DIR);
+	await p.app.vault.create(
+		path,
+		[
+			"",
+			"```base",
+			"filters:",
+			"  and:",
+			`    - file.inFolder("${BLOGGER_DIR}")`,
+			"    - file.path != this.file.path",
+			"views:",
+			"  - type: table",
+			"    name: 全部博主",
+			"    order:",
+			"      - file.name",
+			"      - 平台",
+			"      - 可信度",
+			"      - 定位",
+			'      - "file.mtime"',
+			"    sort:",
+			"      - property: 可信度",
+			"        direction: ASC",
+			"  - type: table",
+			"    name: 按可信度",
+			"    groupBy:",
+			"      property: 可信度",
+			"      direction: ASC",
+			"    order:",
+			"      - file.name",
+			"      - 平台",
+			"      - 定位",
+			"```",
+			"",
+		].join("\n"),
+	);
+}
+
+/**
+ * Source pages kept in a folder of their own (投资/Mistery/Mistery.md, 生意/达人MO/达人MO.md) move to
+ * 博主/ and get the person fields; links follow, their notes stay where they are.
+ */
+export async function moveSourcesToBloggers(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("bloggers-dir")) return 0;
+	const pages = p.app.vault.getMarkdownFiles().filter((f) => !isBloggerPage(f) && isSourceByPlace(p.app, s, f));
+	let n = 0;
+	if (pages.length) {
+		await ensureFolder(p.app, BLOGGER_DIR);
+		await ensureBloggerIndex(p);
 	}
-	let moved = 0;
-	for (const f of notes) {
-		if (f.parent?.path === dir) continue;
-		let to = normalizePath(`${dir}/${f.name}`);
-		for (let i = 2; p.app.vault.getAbstractFileByPath(to); i++) to = normalizePath(`${dir}/${f.basename} ${i}.${f.extension}`);
+	for (const f of pages) {
+		let to = normalizePath(`${BLOGGER_DIR}/${f.name}`);
+		if (p.app.vault.getAbstractFileByPath(to)) continue;
+		const notes = p.app.vault.getMarkdownFiles().filter((x) => x !== f && noteAuthor(p, x) === f.basename);
 		await p.app.fileManager.renameFile(f, to);
-		moved++;
+		const moved = p.app.vault.getAbstractFileByPath(to);
+		if (!(moved instanceof TFile)) continue;
+		await p.app.fileManager.processFrontMatter(moved, (x) => {
+			for (const k of [s.typeProperty, "类型", "FLO.W"]) delete x[k];
+			x["平台"] ??= platformOf(p, notes) || null;
+			x["可信度"] ??= null;
+			x["定位"] ??= null;
+		});
+		await p.app.vault.process(moved, (doc) => {
+			if (/^## 我的评价/m.test(doc)) return doc;
+			// 「## 我的评价」 and 「## 内容」 go before the table of their notes
+			const at = doc.search(/^```base[\s\S]*?this\.file\.asLink\(\)/m);
+			if (at < 0) return `${doc.replace(/\s+$/, "")}\n\n## 我的评价\n\n`;
+			return `${doc.slice(0, at).replace(/\s+$/, "")}\n\n## 我的评价\n\n\n## 内容\n\n${doc.slice(at)}`.replace(/^---\n([\s\S]*?)\n---\n\n+/, "---\n$1\n---\n");
+		});
+		n++;
 	}
-	new Notice(`已关注「${name}」：博主页建在 ${dir}，挪进去 ${moved} 篇。以后导入他的笔记会自动放进这里。`, 8000);
-	return page as TFile;
+	(s.done ??= []).push("bloggers-dir");
+	await p.saveSettings();
+	return n;
 }
 
 /** right-click a note → 关注这个博主: area = the note's area, or pick one */
@@ -56,14 +139,7 @@ export function askFollow(p: FlowKitPlugin, f: TFile) {
 		new Notice("这篇笔记没有记录作者（属性「来源」是空的）");
 		return;
 	}
-	const areas = areaNames(p);
-	const here = f.path.split("/")[0];
-	const go = async (area: string) => {
-		const page = await followBlogger(p, name, area);
-		if (page) await p.app.workspace.getLeaf(false).openFile(page);
-	};
-	if (areas.includes(here)) void go(here);
-	else new ChoiceModal(p.app, `把「${name}」放进哪个领域？`, areas, (a) => void go(a)).open();
+	void followBlogger(p, name).then((page) => page && p.app.workspace.getLeaf(false).openFile(page));
 }
 
 /** 作者: X (older 小红书 imports) → 来源: [[X]] — one property for who wrote it, as with Substack */

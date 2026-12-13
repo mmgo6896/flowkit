@@ -7,10 +7,11 @@ import { startChatWatch } from "./chatwatch";
 import { ChatImportModal } from "./chatimport";
 import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
-import { fileKind, isSourceByPlace } from "./utils";
+import { fileKind, isBloggerPage, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
 import { authorOfNote, untagTopics, polishXhsPages, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
-import { askFollow, authorToSource } from "./blogger";
+import { askFollow, authorToSource, moveSourcesToBloggers } from "./blogger";
+import { sourcePages } from "./sources";
 import { moveToAttachmentFolder } from "./localimages";
 import { offerSnapshotRemoval, removeSnapshots } from "./snapshot";
 import { rerenderPostComments } from "./postimport";
@@ -83,8 +84,8 @@ export default class FlowKitPlugin extends Plugin {
 			if (file.extension !== "md") return;
 			menu.addItem((i) => i.setTitle("FlowKit：排期 / 提醒").setIcon("alarm-clock").onClick(() => new ScheduleModal(this, file).open()));
 			// a 小红书 note whose blogger has no folder of their own yet
-			if (xhsNoteId(this, file) && authorOfNote(this, file) && !isSourceByPlace(this.app, this.settings, file) && file.parent?.name !== authorOfNote(this, file))
-				menu.addItem((i) => i.setTitle(`关注博主「${authorOfNote(this, file)}」`).setIcon("user-plus").onClick(() => askFollow(this, file)));
+			if (authorOfNote(this, file) && !isSourceByPlace(this.app, this.settings, file) && !sourcePages(this).some((x) => x.basename === authorOfNote(this, file)))
+				menu.addItem((i) => i.setTitle(`建博主档案「${authorOfNote(this, file)}」`).setIcon("user-plus").onClick(() => askFollow(this, file)));
 		}));
 		this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor) => {
 			if (!this.settings.features.scratch || !editor.getSelection()) return;
@@ -171,6 +172,8 @@ export default class FlowKitPlugin extends Plugin {
 			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			offerSnapshotRemoval(this);
+			const toBloggers = await moveSourcesToBloggers(this).catch(() => 0);
+			if (toBloggers) new Notice(`FlowKit：${toBloggers} 个博主页移到了「博主」文件夹，他们的内容留在原处`, 8000);
 			await polishXhsPages(this).catch(() => 0);
 			await untagTopics(this).catch(() => 0);
 			await rerenderPostComments(this).catch(() => 0);
@@ -242,8 +245,9 @@ export default class FlowKitPlugin extends Plugin {
 			startChatWatch(this);
 			// area and source pages are just their tables: open them in reading view, so the cursor
 			// does not land inside the ```base code and show it as source
+			// a person's page in 博主/ is written in (我的评价), so it opens as usual
 			const isTablePage = (f: TFile | null) =>
-				!!f && f.extension === "md" && (fileKind(this.app, this.settings, f) === "Area" || isSourceByPlace(this.app, this.settings, f));
+				!!f && f.extension === "md" && !isBloggerPage(f) && (fileKind(this.app, this.settings, f) === "Area" || isSourceByPlace(this.app, this.settings, f));
 			const toReading = (view: MarkdownView) => {
 				if (!isTablePage(view.file) || view.getMode() === "preview") return;
 				const st = view.leaf.getViewState();
@@ -445,7 +449,7 @@ export default class FlowKitPlugin extends Plugin {
 			const n = await removeSnapshots(this);
 			new Notice(n ? `已删除 ${n} 个网页快照` : "没有网页快照", 5000);
 		});
-		cmd("follow-blogger", "关注当前笔记的博主（建博主文件夹）", () => {
+		cmd("follow-blogger", "为当前笔记的博主建档案", () => {
 			const f = this.app.workspace.getActiveFile();
 			if (f) askFollow(this, f);
 		});

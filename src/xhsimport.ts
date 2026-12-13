@@ -7,6 +7,7 @@ import { placeComments } from "./postimport";
 import { readArchive, writeArchive } from "./chatimport";
 import { attachmentDir, mapLimit, saveImage } from "./localimages";
 import { sourcePages } from "./sources";
+import { areaOfSource, folderForMaterial } from "./areafolders";
 import { asArray } from "./utils";
 
 /** who wrote a note: its 来源 link (or 作者, written by older versions) */
@@ -16,10 +17,16 @@ export function authorOfNote(p: FlowKitPlugin, f: TFile): string {
 	return src || String(front["作者"] ?? "").trim();
 }
 
-/** a followed blogger's folder (生意/达人MO/), where new notes of theirs go; otherwise 笔记/ */
+/**
+ * Where a new note goes: next to that blogger's other notes when they have a page in 博主/
+ * (生意/达人MO/), otherwise 笔记/ to be sorted.
+ */
 function folderFor(p: FlowKitPlugin, author: string): string {
 	const page = author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(author)) : null;
-	if (page?.parent && page.parent.path !== "/") return page.parent.path;
+	if (page) {
+		const area = areaOfSource(p, page.basename);
+		if (area) return folderForMaterial(p, area, page.basename);
+	}
 	return p.settings.dirs.note || "笔记";
 }
 

@@ -3,7 +3,7 @@ import { kindFromValue, kindValue } from "./settings";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { FuzzySuggestModal, TFile, TFolder, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensureFolder, isSourceByPlace } from "./utils";
+import { asArray, fm, isExcluded, sanitizeFileName, uniquePath, writeFile, ensureFolder, isSourceByPlace, BLOGGER_DIR } from "./utils";
 
 /** a "source" = who/where information comes from (a person, a site, a book…) */
 export const SOURCE_KIND = "Source";
@@ -66,7 +66,8 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 	const clean = sanitizeFileName(name);
 	const existing = sourcePages(p).find((f) => f.basename === clean);
 	if (existing) return existing;
-	const dir = p.settings.layout === "area-folders" ? folderForMaterial(p, areaOfSource(p, clean), clean) : p.settings.dirs.info;
+	// a person's page lives in 博主/; what they wrote stays in the areas
+	const dir = p.settings.layout === "area-folders" ? BLOGGER_DIR : p.settings.dirs.info;
 	await ensureFolder(p.app, dir);
 	const path = normalizePath(`${dir}/${clean}.md`);
 	const at = p.app.vault.getAbstractFileByPath(path);
@@ -75,7 +76,28 @@ export async function ensureSource(p: FlowKitPlugin, name: string, body = ""): P
 		await p.app.fileManager.processFrontMatter(at, (f) => (f[p.settings.typeProperty] = [kindValue(p.settings, SOURCE_KIND)]));
 		return at;
 	}
-	return writeFile(p.app, path, sourcePageContent(p, clean, body, path));
+	return writeFile(p.app, path, dir === BLOGGER_DIR ? bloggerPageContent(p, clean, "") : sourcePageContent(p, clean, body, path));
+}
+
+/**
+ * A person's page in 博主/: a few fields to compare people in the 博主 table (平台 · 可信度 · 定位),
+ * their profile card when known, room for your own view, then everything of theirs in the vault.
+ */
+export function bloggerPageContent(p: FlowKitPlugin, name: string, card: string, platform = ""): string {
+	return [
+		"---",
+		`平台: ${platform ? `"${platform}"` : ""}`.trimEnd(),
+		"可信度:",
+		"定位:",
+		"---",
+		...(card ? [card, ""] : []),
+		"## 我的评价",
+		"",
+		"",
+		"## 内容",
+		"",
+		sourceBlock(),
+	].join("\n");
 }
 
 export class SourcePicker extends FuzzySuggestModal<string> {

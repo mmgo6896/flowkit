@@ -94,6 +94,15 @@ export function kindOf(settings: FlowKitSettings, cache: CachedMetadata | null |
  * An area page by its place: 投资/投资.md — a root folder with a page of the same name
  * (not FlowKit's own folders such as 笔记 / 工具).
  */
+/** 博主/: one page per person (达人MO.md, Mistery.md) — who they are and what you make of them */
+export const BLOGGER_DIR = "博主";
+
+/** a person's page in 博主/ (not the folder's own overview 博主.md / 博主总览.md) */
+export function isBloggerPage(file: TFile): boolean {
+	const parts = file.path.split("/");
+	return file.extension === "md" && parts.length === 2 && parts[0] === BLOGGER_DIR && !isFolderPageName(BLOGGER_DIR, file.basename);
+}
+
 /** the page that stands for a folder: 投资/投资.md, or 生意/生意总览.md */
 export function isFolderPageName(folder: string, basename: string): boolean {
 	return basename === folder || basename === `${folder}总览`;
@@ -112,7 +121,7 @@ export function isAreaByPlace(settings: FlowKitSettings, file: TFile): boolean {
 	if (settings.layout !== "area-folders" || settings.dirs.area !== "") return false;
 	const parts = file.path.split("/");
 	if (file.extension !== "md" || parts.length !== 2 || !isFolderPageName(parts[0], file.basename)) return false;
-	const own = new Set([...Object.values(settings.dirs), ...settings.excludedFolders, settings.templateFolder.split("/")[0]].filter(Boolean));
+	const own = new Set([...Object.values(settings.dirs), ...settings.excludedFolders, settings.templateFolder.split("/")[0], BLOGGER_DIR].filter(Boolean));
 	return !own.has(parts[0]);
 }
 
@@ -127,6 +136,7 @@ function isAreaPage(app: App, settings: FlowKitSettings, page: TFile): boolean {
  * something in its folder names it as 来源.
  */
 export function isSourceByPlace(app: App, settings: FlowKitSettings, file: TFile): boolean {
+	if (isBloggerPage(file)) return true;
 	const parts = file.path.split("/");
 	if (file.extension !== "md" || parts.length !== 3 || parts[1] !== file.basename) return false;
 	const page = areaPageIn(app, parts[0]);
@@ -147,7 +157,9 @@ export function sourceFolderOf(app: App, settings: FlowKitSettings, file: TFile)
 	const parts = file.path.split("/");
 	if (parts.length < 3) return null;
 	const page = app.vault.getAbstractFileByPath(`${parts[0]}/${parts[1]}/${parts[1]}.md`);
-	return page instanceof TFile && page !== file && isSourceByPlace(app, settings, page) ? parts[1] : null;
+	if (page instanceof TFile && page !== file && isSourceByPlace(app, settings, page)) return parts[1];
+	// a folder named after someone with a page in 博主/ (投资/Mistery/ ↔ 博主/Mistery.md)
+	return parts[0] !== BLOGGER_DIR && app.vault.getAbstractFileByPath(`${BLOGGER_DIR}/${parts[1]}.md`) instanceof TFile ? parts[1] : null;
 }
 
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
