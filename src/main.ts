@@ -9,7 +9,7 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
-import { authorOfNote, polishXhsPages, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
+import { authorOfNote, untagTopics, polishXhsPages, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
 import { askFollow, authorToSource } from "./blogger";
 import { moveToAttachmentFolder } from "./localimages";
 import { offerSnapshotRemoval, removeSnapshots } from "./snapshot";
@@ -148,6 +148,7 @@ export default class FlowKitPlugin extends Plugin {
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			offerSnapshotRemoval(this);
 			await polishXhsPages(this).catch(() => 0);
+			await untagTopics(this).catch(() => 0);
 			await rerenderPostComments(this).catch(() => 0);
 			const xr = await rerenderXhsNotes(this).catch(() => 0);
 			// filling in 作者 on a 小红书 note marks that person's comments

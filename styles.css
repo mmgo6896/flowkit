@@ -760,7 +760,7 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 /* ---------- pictures in notes (reading view) ---------- */
 /* one picture: at most about half a screen tall, never cropped */
 .markdown-rendered .image-embed img {
-	max-height: 56vh;
+	max-height: 420px;
 	width: auto;
 	border-radius: 8px;
 	border: 1px solid var(--background-modifier-border);

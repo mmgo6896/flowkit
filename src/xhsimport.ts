@@ -262,11 +262,65 @@ export function xhsEmoji(t: string): string {
 }
 
 /** the post text: 「#农业[话题]#」 → 「#农业」 */
+/** the note's 话题: from the export's 笔记话题 column and the 「#…[话题]#」 marks in the text */
+export function topicsOf(n: XhsNote): string[] {
+	const fromText = [...(n.body || n.detail?.body || "").matchAll(/#([^#\s[]+)\[话题\]#/g)].map((m) => m[1]);
+	const fromCol = [...(n.topics ?? []), ...String(n.detail?.raw?.["笔记话题"] ?? "").split(/[,，]/)].map((x) => x.trim());
+	return [...new Set([...fromText, ...fromCol].filter(Boolean))];
+}
+
+/** 「话题　人脉 · 扩建人脉圈子」: plain grey text, not Obsidian tags (bloggers add them for reach, not meaning) */
+export function topicsLine(topics: string[]): string {
+	return topics.length ? `<span class="fk-meta">话题　${topics.join(" · ")}</span>` : "";
+}
+
+/** the post text without its 话题 marks, then the 话题 line */
 function postBody(n: XhsNote): string {
-	return xhsEmoji(n.body)
-		.replace(/#([^#\s[]+)\[话题\]#/g, "#$1")
+	const text = xhsEmoji(n.body)
+		.replace(/[ \t]*#[^#\s[]+\[话题\]#/g, "")
+		.replace(/[ \t]+$/gm, "")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
+	const line = topicsLine(topicsOf(n));
+	return [text, line].filter(Boolean).join("\n\n");
+}
+
+/**
+ * Notes imported before: their 话题 had become Obsidian tags (#人脉). Take them out of the text and
+ * put the grey 话题 line under it instead; tags you added yourself (not 话题 of this note) stay.
+ */
+export async function untagTopics(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("xhs-untag-topics")) return 0;
+	let changed = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const id = xhsNoteId(p, f);
+		if (!id) continue;
+		const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
+		if (!raw) continue;
+		const ordered = topicsOf(upgrade(raw));
+		if (!ordered.length) continue;
+		const topics = [...ordered].sort((a, b) => b.length - a.length); // longest first: #人脉圈子 before #人脉
+		await p.app.vault.process(f, (doc) => {
+			if (/^<span class="fk-meta">话题/m.test(doc)) return doc;
+			const cut = doc.search(/^## 评论/m);
+			let head = cut >= 0 ? doc.slice(0, cut) : doc;
+			const tail = cut >= 0 ? doc.slice(cut) : "";
+			const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			for (const t of topics) head = head.replace(new RegExp(`[ \\t]*#${esc(t)}(?![^\\s#])`, "g"), "");
+			head = head.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n");
+			// the 话题 line goes right before the pictures (a line of ![[…]]) or before 「## 评论」
+			const line = topicsLine(ordered);
+			const pics = head.match(/^!\[\[[^\n]*$/m);
+			if (pics) head = head.replace(pics[0], `${line}\n\n${pics[0]}`);
+			else head = `${head.replace(/\s+$/, "")}\n\n${line}\n\n`;
+			return `${head.replace(/\n{3,}/g, "\n\n")}${tail}`;
+		});
+		changed++;
+	}
+	(s.done ??= []).push("xhs-untag-topics");
+	await p.saveSettings();
+	return changed;
 }
 
 function commentText(c: XhsComment): string {
