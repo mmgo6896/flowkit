@@ -2,6 +2,7 @@ import { Notice, Platform } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
 import { importPosts, parsePostExport, postSummary } from "./postimport";
+import { attachSnapshot, noteForUrl, snapshotUrl } from "./snapshot";
 import { importXhs, importXhsDetails, parseXhsCsv, parseXhsDetails, xhsDetailSummary, xhsSummary } from "./xhsimport";
 
 /**
@@ -9,7 +10,7 @@ import { importXhs, importXhsDetails, parseXhsCsv, parseXhsDetails, xhsDetailSum
  * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
  * (every message is kept in the plugin's hidden chat-archive, so nothing is lost).
  */
-const PATTERN = /^substack[-_].*\.json$|(评论数据|笔记数据|社媒助手).*\.csv$/i;
+const PATTERN = /^substack[-_].*\.json$|(评论数据|笔记数据|社媒助手).*\.csv$|\.html?$/i;
 
 export function defaultWatchDir(): string {
 	try {
@@ -50,6 +51,9 @@ export function startChatWatch(p: FlowKitPlugin) {
 		return;
 	}
 	let busy = false;
+	// web pages saved for something else: told once, then left alone
+	const unmatched = new Map<string, number>(); // name → last try
+	const told = new Set<string>();
 	const tick = async () => {
 		if (busy || p.settings.chatWatch === false) return;
 		const dir = p.settings.chatWatchDir || defaultWatchDir();
@@ -70,8 +74,24 @@ export function startChatWatch(p: FlowKitPlugin) {
 					// still being written? wait for the next tick
 					const st = fs.statSync(full);
 					if (Date.now() - st.mtimeMs < 1500) continue;
+					// a snapshot without its note yet: look again every minute (its data may be imported later)
+					if (/\.html?$/i.test(n) && Date.now() - (unmatched.get(n) ?? 0) < 60_000) continue;
 					const buf: Uint8Array = fs.readFileSync(full);
 					text = new TextDecoder("utf-8").decode(buf);
+					if (/\.html?$/i.test(n)) {
+						const url = snapshotUrl(text);
+						const note = url ? noteForUrl(p, url) : null;
+						if (!note) {
+							unmatched.set(n, Date.now());
+							if (!told.has(n) && url && /xiaohongshu\.com|substack\.com/.test(url)) told.add(n), new Notice(`FlowKit：网页快照「${n}」还没有对应的笔记，先导入这篇的数据（CSV / JSON），快照会自动挂上去`, 10000);
+							continue;
+						}
+						const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+						await attachSnapshot(p, note, ab);
+						await toRecycleBin(fs, full);
+						new Notice(`FlowKit：网页快照已挂到「${note.basename}」`, 8000);
+						continue;
+					}
 					// some Chinese tools write CSV in GBK
 					if (/\.csv$/i.test(n) && text.includes("\uFFFD")) text = new TextDecoder("gbk").decode(buf);
 				} catch {
