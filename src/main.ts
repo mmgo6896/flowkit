@@ -12,6 +12,7 @@ import { addHealthBlock, registerHealthBlock } from "./healthblock";
 import { authorOfNote, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
 import { askFollow, authorToSource } from "./blogger";
 import { moveToAttachmentFolder } from "./localimages";
+import { offerSnapshotRemoval, removeSnapshots } from "./snapshot";
 import { ACTIONS, actionById } from "./actions";
 import {
 	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, commentHeadings, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
@@ -142,6 +143,7 @@ export default class FlowKitPlugin extends Plugin {
 			await commentHeadings(this).catch(() => 0);
 			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
+			offerSnapshotRemoval(this);
 			const xr = await rerenderXhsNotes(this).catch(() => 0);
 			// filling in 作者 on a 小红书 note marks that person's comments
 			const lastAuthor = new Map<string, string>();
@@ -409,6 +411,10 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("simplify", "简化文件夹结构（项目平铺、关闭自动路由）", () => new SimplifyModal(this).open());
 		cmd("flatten-notes", "整理笔记结构（全部按时间放进笔记文件夹）", () => new FlattenModal(this).open());
 		cmd("route-all", "整理全库路由", async () => new Notice(`已移动 ${await this.router.routeAll()} 个文件`));
+		cmd("drop-snapshots", "删除网页快照（改用截图）", async () => {
+			const n = await removeSnapshots(this);
+			new Notice(n ? `已删除 ${n} 个网页快照` : "没有网页快照", 5000);
+		});
 		cmd("follow-blogger", "关注当前笔记的博主（建博主文件夹）", () => {
 			const f = this.app.workspace.getActiveFile();
 			if (f) askFollow(this, f);

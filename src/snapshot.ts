@@ -1,68 +1,54 @@
-import { TFile, normalizePath } from "obsidian";
-import { moment } from "./moment";
+import { Notice, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
-import { attachmentDir } from "./localimages";
-import { ensureFolder, fm, sanitizeFileName } from "./utils";
+import { ConfirmModal } from "./core";
 
 /**
- * Web page snapshots (SingleFile .html): the page as it looked, avatars and pictures included.
- * A snapshot whose address matches a note's 链接 goes into 附件/网页快照/, and the note gets a line
- * 「原网页快照：12-13」 under its info line; clicking it opens the page in the browser.
+ * Web page snapshots were dropped (screenshots pasted into the note do the job): this removes the
+ * ones already saved — the .html files in …/网页快照/ (to the trash) and the 「原网页快照：…」 lines.
  */
 
-/** the address SingleFile wrote into the page (or its canonical / og:url) */
-export function snapshotUrl(html: string): string | null {
-	const head = html.slice(0, 200_000);
-	return (
-		head.match(/<!--[\s\S]{0,400}?\burl:\s*(https?:\/\/\S+)/i)?.[1] ??
-		head.match(/<link[^>]+rel=["']?canonical["']?[^>]+href=["']([^"']+)/i)?.[1] ??
-		head.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)/i)?.[1] ??
-		null
-	);
+const SNAP_LINE = /^\*原网页快照：[^\n]*\*[ \t]*\n?/m;
+
+function snapshotFiles(p: FlowKitPlugin): TFile[] {
+	return p.app.vault.getFiles().filter((f) => /\.html?$/i.test(f.extension ? `.${f.extension}` : "") && f.path.split("/").includes("网页快照"));
 }
 
-/** what identifies a page: the 小红书 note id, the Substack chat post id, or the address without query */
-function pageKey(url: string): string {
-	const xhs = url.match(/xiaohongshu\.com\/(?:explore|discovery\/item)\/([0-9a-f]+)/)?.[1];
-	if (xhs) return `xhs:${xhs}`;
-	const chat = url.match(/substack\.com\/chat\/[^\s"]*\/post\/([\w-]+)/)?.[1];
-	if (chat) return `chat:${chat}`;
-	return url.replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/^https?:\/\/(www\.)?/, "").toLowerCase();
-}
-
-export function noteForUrl(p: FlowKitPlugin, url: string): TFile | null {
-	const key = pageKey(url);
+export async function removeSnapshots(p: FlowKitPlugin): Promise<number> {
+	const files = snapshotFiles(p);
+	const folders = new Set(files.map((f) => f.parent).filter((x): x is TFolder => !!x));
 	for (const f of p.app.vault.getMarkdownFiles()) {
-		const link = String(fm(p.app, f)["链接"] ?? "");
-		if (link && pageKey(link) === key) return f;
+		const t = await p.app.vault.cachedRead(f);
+		if (SNAP_LINE.test(t)) await p.app.vault.process(f, (x) => x.replace(SNAP_LINE, ""));
 	}
-	return null;
+	for (const f of files) await p.app.fileManager.trashFile(f);
+	for (const d of folders) if (d.children.length === 0) await p.app.fileManager.trashFile(d).catch(() => {});
+	return files.length;
 }
 
-const SNAP_RE = /^\*原网页快照：[^\n]*\*[ \t]*$/m;
-
-function placeSnapshotLink(doc: string, link: string): string {
-	if (SNAP_RE.test(doc)) {
-		return doc.replace(SNAP_RE, (line) => (line.includes(link) ? line : line.replace(/\*[ \t]*$/, ` · ${link}*`)));
+/** once: ask whether to remove the snapshots saved earlier */
+export function offerSnapshotRemoval(p: FlowKitPlugin) {
+	const s = p.settings;
+	if ((s.done ?? []).includes("drop-snapshots")) return;
+	const n = snapshotFiles(p).length;
+	const finish = async () => {
+		(s.done ??= []).push("drop-snapshots");
+		await p.saveSettings();
+	};
+	if (!n) {
+		void finish();
+		return;
 	}
-	const line = `*原网页快照：${link}*`;
-	// under the info line (「*发布于 … 导出于 …*」), else right after the properties
-	const info = doc.match(/^\*发布于[^\n]*\*[ \t]*$/m);
-	if (info) return doc.replace(info[0], `${info[0]}\n${line}`);
-	const fmEnd = doc.match(/^---\n[\s\S]*?\n---\n?/)?.[0] ?? "";
-	return `${fmEnd}${line}\n\n${doc.slice(fmEnd.length).replace(/^\n+/, "")}`;
-}
-
-/** store the snapshot next to the other attachments and link it from the note */
-export async function attachSnapshot(p: FlowKitPlugin, note: TFile, bytes: ArrayBuffer): Promise<TFile> {
-	const dir = attachmentDir(p, "网页快照");
-	await ensureFolder(p.app, dir);
-	const day = moment().format("YYYY-MM-DD");
-	const base = sanitizeFileName(`${note.basename} ${day}`).slice(0, 90);
-	let path = normalizePath(`${dir}/${base}.html`);
-	for (let i = 2; p.app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${dir}/${base} ${i}.html`);
-	const file = await p.app.vault.createBinary(path, bytes);
-	const link = `[[${file.name}|${moment().format("M-D HH:mm")}]]`;
-	await p.app.vault.process(note, (doc) => placeSnapshotLink(doc, link));
-	return file;
+	new ConfirmModal(
+		p.app,
+		"删除网页快照",
+		`网页快照改用截图了。要删除已保存的 ${n} 个快照（移到回收站），并去掉笔记里「原网页快照」那一行吗？`,
+		async () => {
+			const k = await removeSnapshots(p);
+			new Notice(`已删除 ${k} 个网页快照`, 6000);
+			await finish();
+		},
+		true,
+	).open();
+	// asked once; the command 「删除网页快照」 does it later
+	void finish();
 }
