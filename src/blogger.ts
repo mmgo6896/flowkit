@@ -53,8 +53,8 @@ export async function followBlogger(p: FlowKitPlugin, name: string): Promise<TFi
 
 /** 博主/博主.md: everyone at a glance — 平台, 可信度, 定位, when you last touched their page */
 export async function ensureBloggerIndex(p: FlowKitPlugin): Promise<void> {
-	const path = `${BLOGGER_DIR}/${BLOGGER_DIR}.md`;
-	if (p.app.vault.getAbstractFileByPath(path)) return;
+	const path = `${BLOGGER_DIR}/${BLOGGER_DIR}总览.md`;
+	if (p.app.vault.getAbstractFileByPath(path) || p.app.vault.getAbstractFileByPath(`${BLOGGER_DIR}/${BLOGGER_DIR}.md`)) return;
 	await ensureFolder(p.app, BLOGGER_DIR);
 	await p.app.vault.create(
 		path,

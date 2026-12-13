@@ -9,6 +9,8 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isBloggerPage, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
+import { registerReviewBlocks, ensureReviewPage, adoptedSections } from "./review";
+import { moment } from "./moment";
 import { authorOfNote, untagTopics, polishXhsPages, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
 import { askFollow, authorToSource, moveSourcesToBloggers } from "./blogger";
 import { sourcePages } from "./sources";
@@ -17,7 +19,7 @@ import { offerSnapshotRemoval, removeSnapshots } from "./snapshot";
 import { rerenderPostComments } from "./postimport";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, commentHeadings, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, diaryFolder, overviewNames, ensureNotesOverview, offerUntitledCleanup, tradeReviewTemplatePath, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, commentHeadings, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -40,6 +42,7 @@ export default class FlowKitPlugin extends Plugin {
 		const raw = await this.loadData();
 		this.settings = mergeSettings(raw);
 		registerHealthBlock(this);
+		registerReviewBlocks(this);
 		if (!raw) {
 			// first run: reuse an existing FLO.W-style template folder if the vault has one
 			await this.saveSettings();
@@ -172,6 +175,20 @@ export default class FlowKitPlugin extends Plugin {
 			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			offerSnapshotRemoval(this);
+			const diaryMoved = await diaryFolder(this).catch(() => 0);
+			if (diaryMoved) new Notice(`FlowKit：${diaryMoved} 篇日记、周记、交易复盘移到了「${this.settings.capture.dailyFolder}」`, 8000);
+			const renamedAreas = await overviewNames(this).catch(() => 0);
+			if (renamedAreas) new Notice(`FlowKit：${renamedAreas} 个领域页统一改名为「X总览」`, 6000);
+			await ensureNotesOverview(this).catch(() => {});
+			await ensureReviewPage(this).catch(() => {});
+			await adoptedSections(this, tradeReviewTemplatePath(this)).catch(() => {});
+			// empty 「未命名」 notes: looked for once a day
+			const today = moment().format("YYYY-MM-DD");
+			if ((this.settings as any).untitledChecked !== today) {
+				(this.settings as any).untitledChecked = today;
+				await this.saveSettings();
+				window.setTimeout(() => void offerUntitledCleanup(this).catch(() => {}), 4000);
+			}
 			const toBloggers = await moveSourcesToBloggers(this).catch(() => 0);
 			if (toBloggers) new Notice(`FlowKit：${toBloggers} 个博主页移到了「博主」文件夹，他们的内容留在原处`, 8000);
 			await polishXhsPages(this).catch(() => 0);
@@ -449,6 +466,12 @@ export default class FlowKitPlugin extends Plugin {
 			const n = await removeSnapshots(this);
 			new Notice(n ? `已删除 ${n} 个网页快照` : "没有网页快照", 5000);
 		});
+		cmd("weekly-review", "打开每周回顾", async () => {
+			await ensureReviewPage(this);
+			const f = this.app.vault.getAbstractFileByPath(`${this.settings.dirs.note || "笔记"}/每周回顾.md`);
+			if (f instanceof TFile) await this.app.workspace.getLeaf(false).openFile(f);
+		});
+		cmd("untitled-cleanup", "清理空的「未命名」笔记", () => void offerUntitledCleanup(this, false));
 		cmd("follow-blogger", "为当前笔记的博主建档案", () => {
 			const f = this.app.workspace.getActiveFile();
 			if (f) askFollow(this, f);

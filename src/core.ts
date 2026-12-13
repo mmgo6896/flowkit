@@ -9,7 +9,7 @@ import { attachmentFolderSetting } from "./localimages";
 import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, SPLIT_VIEWS, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
-	asArray, ensureFolder, fileKind, fm, isExcluded, isFolderPageName, isSourceByPlace, sourceFolderOf, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
+	asArray, ensureFolder, fileKind, fm, isExcluded, isFolderPageName, isSourceByPlace, sourceFolderOf, BLOGGER_DIR, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
 } from "./utils";
 
 export type Period = "day" | "week" | "month" | "quarter" | "year";
@@ -330,6 +330,147 @@ export async function commentHeadings(p: FlowKitPlugin): Promise<number> {
 	return n;
 }
 
+/** every folder's own page is called 「X总览」 (投资/投资.md → 投资/投资总览.md, 博主/博主.md → 博主/博主总览.md) */
+export async function overviewNames(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("overview-names")) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const parts = f.path.split("/");
+		if (parts.length !== 2 || parts[0] !== f.basename) continue;
+		if (fileKind(p.app, s, f) !== "Area" && parts[0] !== BLOGGER_DIR) continue;
+		const to = normalizePath(`${parts[0]}/${parts[0]}总览.md`);
+		if (p.app.vault.getAbstractFileByPath(to)) continue;
+		await p.app.fileManager.renameFile(f, to);
+		n++;
+	}
+	(s.done ??= []).push("overview-names");
+	await p.saveSettings();
+	return n;
+}
+
+/** 笔记/日记/: daily, weekly … notes and 交易复盘 — 笔记/ itself keeps what you write */
+export const DIARY_DIR = "日记";
+
+export async function diaryFolder(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("diary-folder")) return 0;
+	const note = s.dirs.note || "笔记";
+	let n = 0;
+	if (s.capture.dailyFolder === note) {
+		const to = normalizePath(`${note}/${DIARY_DIR}`);
+		await ensureFolder(p.app, to);
+		const periodic = [s.capture.dailyPattern, s.periodic.weekPattern, s.periodic.monthPattern, s.periodic.quarterPattern, s.periodic.yearPattern].map((x) => moment().format(x).replace(/^[\d\-WQ]+/, ""));
+		for (const f of p.app.vault.getMarkdownFiles()) {
+			if (f.parent?.path !== note) continue;
+			const isDiary = periodic.some((suffix) => suffix && f.basename.endsWith(suffix)) || /交易复盘$/.test(f.basename);
+			if (!isDiary) continue;
+			const dest = normalizePath(`${to}/${f.name}`);
+			if (p.app.vault.getAbstractFileByPath(dest)) continue;
+			await p.app.fileManager.renameFile(f, dest);
+			n++;
+		}
+		s.capture.dailyFolder = to;
+	}
+	(s.done ??= []).push("diary-folder");
+	await p.saveSettings();
+	return n;
+}
+
+/**
+ * 笔记/笔记总览.md: 待整理 (collected things still waiting in 笔记/ for an area), 我的笔记, 日记.
+ * Sorting one out (moving it into an area) takes it off the 待整理 list by itself.
+ */
+export async function ensureNotesOverview(p: FlowKitPlugin): Promise<void> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("notes-overview")) return;
+	const note = s.dirs.note || "笔记";
+	const path = normalizePath(`${note}/${note}总览.md`);
+	if (!p.app.vault.getAbstractFileByPath(path)) {
+		const diary = s.capture.dailyFolder;
+		await ensureFolder(p.app, note);
+		await p.app.vault.create(
+			path,
+			[
+				"",
+				"```base",
+				"filters:",
+				"  and:",
+				`    - file.inFolder("${note}")`,
+				"    - file.path != this.file.path",
+				"views:",
+				"  - type: table",
+				"    name: 待整理",
+				"    filters:",
+				"      and:",
+				`        - '!file.inFolder("${diary}")'`,
+				"        - or:",
+				'            - file.hasProperty("链接")',
+				'            - file.hasProperty("来源")',
+				"    order:",
+				"      - file.name",
+				"      - 来源",
+				"      - 日期",
+				"    sort:",
+				'      - property: "file.ctime"',
+				"        direction: DESC",
+				"  - type: table",
+				"    name: 我的笔记",
+				"    filters:",
+				"      and:",
+				`        - '!file.inFolder("${diary}")'`,
+				"        - '!file.hasProperty(\"链接\")'",
+				"        - '!file.hasProperty(\"来源\")'",
+				"    order:",
+				"      - file.name",
+				'      - "file.mtime"',
+				"    sort:",
+				'      - property: "file.mtime"',
+				"        direction: DESC",
+				"  - type: table",
+				"    name: 日记",
+				"    filters:",
+				"      and:",
+				`        - file.inFolder("${diary}")`,
+				"    order:",
+				"      - file.name",
+				"    sort:",
+				"      - property: file.name",
+				"        direction: DESC",
+				"```",
+				"",
+			].join("\n"),
+		);
+	}
+	(s.done ??= []).push("notes-overview");
+	await p.saveSettings();
+}
+
+/** 「未命名」 notes that stayed empty for a day: listed, and trashed once you confirm */
+export async function emptyUntitled(p: FlowKitPlugin): Promise<TFile[]> {
+	const day = 24 * 3600 * 1000;
+	const out: TFile[] = [];
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (!/^(未命名|Untitled)( \d+)?$/.test(f.basename) || Date.now() - f.stat.mtime < day || isExcluded(p.settings, f.path)) continue;
+		const t = (await p.app.vault.cachedRead(f)).replace(/^---\n(?:[\s\S]*?\n)?---\n?/, "").trim();
+		if (!t) out.push(f);
+	}
+	return out;
+}
+
+export async function offerUntitledCleanup(p: FlowKitPlugin, quietIfNone = true) {
+	const files = await emptyUntitled(p);
+	if (!files.length) {
+		if (!quietIfNone) new Notice("没有空的「未命名」笔记");
+		return;
+	}
+	const list = files.map((f) => f.path).join("、");
+	new ConfirmModal(p.app, "清理空的「未命名」笔记", `这 ${files.length} 篇是空的，而且一天没动过：${list}。移到回收站？`, async () => {
+		for (const f of files) await p.app.fileManager.trashFile(f);
+		new Notice(`已移到回收站：${files.length} 篇`, 5000);
+	}, true).open();
+}
+
 export async function tidyAreaPages(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("tidy-area-pages")) return 0;
@@ -478,9 +619,11 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 	const routeValue = o.kind === "Note" ? undefined : o.status;
 	let folder = folderFor(p, o.kind, routeValue);
 	if (s.layout === "area-folders") {
-		if (o.kind === "Area") folder = areaDir(p, title);
-		else if (o.kind === "Info") {
-			const relArea = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename : null;
+		if (o.kind === "Area") {
+			folder = areaDir(p, title);
+			if (s.dirs.area === "") title = `${title}总览`; // 生意/生意总览.md
+		} else if (o.kind === "Info") {
+			const relArea = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename.replace(/总览$/, "") : null;
 			const src = o.source ? sanitizeFileName(o.source) : null;
 			folder = folderForMaterial(p, relArea ?? (src ? areaOfSource(p, src) : null), src);
 		}
@@ -505,7 +648,7 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 			if (field) f[field] = [...asArray(f[field]), wikiLink(o.relation)];
 		}
 	});
-	if (o.kind === "Area") await addAreaToTopDesign(p, file.basename);
+	if (o.kind === "Area") await addAreaToTopDesign(p, file.basename.replace(/总览$/, ""));
 	else window.setTimeout(() => void tidyAreaPage(p, file).catch(() => {}), 600);
 	if (o.open !== false) await p.app.workspace.getLeaf("tab").openFile(file);
 	return file;
@@ -915,7 +1058,7 @@ export function defaultTradeReviewTemplate(p: FlowKitPlugin): string {
 		"仓位:",
 		"情绪:",
 		"犯错:",
-		"关联领域:",
+		"参考:",
 		"---",
 		"",
 		"### 盘前计划",
