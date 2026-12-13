@@ -645,6 +645,34 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	border-radius: 6px;
 	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.4);
 }
+.fk-lightbox .fk-lb-nav {
+	position: absolute;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: rgba(255, 255, 255, 0.12);
+	color: #fff;
+	font-size: 22px;
+	cursor: pointer;
+	user-select: none;
+}
+.fk-lightbox .fk-lb-nav:hover { background: rgba(255, 255, 255, 0.22); }
+.fk-lightbox .fk-lb-prev { left: 24px; }
+.fk-lightbox .fk-lb-next { right: 24px; }
+.fk-lightbox .fk-lb-count {
+	position: absolute;
+	bottom: 20px;
+	left: 50%;
+	transform: translateX(-50%);
+	color: rgba(255, 255, 255, 0.75);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
 @keyframes fk-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .fk-lightbox { animation: none; } }
 
@@ -757,32 +785,36 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 .callout[data-callout="blogger"] > .callout-content { padding: 0.3em 0 0; color: var(--text-muted); font-size: 0.94em; line-height: 1.7; }
 .callout[data-callout="blogger"] > .callout-content p { margin: 0.15em 0; }
 
-/* ---------- pictures in notes (reading view) ---------- */
-/* one picture: at most about half a screen tall, never cropped */
-.markdown-rendered .image-embed img {
-	max-height: 420px;
+/* ---------- pictures in notes (reading view) ----------
+   Never cropped (小红书 pictures are often text cards): one height, natural width, side by side;
+   more than fit → scroll sideways. No frame — rounded corners and a faint shadow. Click → viewer. */
+.markdown-preview-section > div > p:has(> .image-embed) {
+	--fk-pic-h: 280px;
+	display: flex;
+	flex-wrap: nowrap;
+	gap: 8px;
+	overflow-x: auto;
+	scroll-snap-type: x proximity;
+	padding: 2px 2px 8px;
+	scrollbar-width: thin;
+}
+.markdown-preview-section > div > p:has(> .image-embed) > .image-embed {
+	flex: 0 0 auto;
+	margin: 0;
+	scroll-snap-align: start;
+}
+.markdown-preview-section > div > p:has(> .image-embed) > .image-embed img {
+	height: var(--fk-pic-h);
 	width: auto;
-	border-radius: 8px;
-	border: 1px solid var(--background-modifier-border);
-	cursor: zoom-in;
-}
-/* several pictures in one paragraph: a grid — 2 side by side, 3 or more in square tiles */
-.markdown-preview-section > div > p:has(> .image-embed + .image-embed) {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 6px;
-	max-width: 640px;
-}
-.markdown-preview-section > div > p:has(> .image-embed + .image-embed):not(:has(> .image-embed + .image-embed + .image-embed)) {
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.markdown-preview-section > div > p:has(> .image-embed + .image-embed) > .image-embed { margin: 0; display: block; }
-.markdown-preview-section > div > p:has(> .image-embed + .image-embed) > .image-embed img {
-	width: 100%;
-	height: 100%;
+	max-width: none;
 	max-height: none;
-	aspect-ratio: 1;
-	object-fit: cover;
-	border-radius: 6px;
+	object-fit: contain;
+	border: 0;
+	border-radius: 10px;
+	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04);
+	cursor: zoom-in;
 	display: block;
 }
+/* a picture you pasted on its own (a screenshot): a bit taller */
+.markdown-preview-section > div > p:has(> .image-embed:only-child) { --fk-pic-h: 360px; }
+

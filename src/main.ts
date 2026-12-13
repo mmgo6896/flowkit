@@ -100,17 +100,41 @@ export default class FlowKitPlugin extends Plugin {
 			if (!t.closest('.callout[data-callout="chat"]') && !t.closest(".markdown-reading-view .image-embed")) return;
 			e.preventDefault();
 			e.stopPropagation();
+			// every picture of the same note (or the same chat card), in page order
+			const scope = t.closest(".markdown-reading-view, .markdown-preview-view, .markdown-source-view") ?? document.body;
+			const all = Array.from(scope.querySelectorAll("img")).filter(
+				(x) => !x.closest("a") && (!!x.closest('.callout[data-callout="chat"]') || !!x.closest(".image-embed")),
+			) as HTMLImageElement[];
+			let i = Math.max(0, all.indexOf(t));
 			const box = document.body.createDiv({ cls: "fk-lightbox" });
-			box.createEl("img", { attr: { src: t.currentSrc || t.src, alt: t.alt || "" } });
+			const img = box.createEl("img");
+			const count = box.createDiv({ cls: "fk-lb-count" });
+			const show = () => {
+				img.src = all[i].currentSrc || all[i].src;
+				count.setText(all.length > 1 ? `${i + 1} / ${all.length}` : "");
+			};
+			const step = (d: number) => {
+				i = (i + d + all.length) % all.length;
+				show();
+			};
+			if (all.length > 1) {
+				const prev = box.createDiv({ cls: "fk-lb-nav fk-lb-prev", text: "‹" });
+				const next = box.createDiv({ cls: "fk-lb-nav fk-lb-next", text: "›" });
+				prev.onclick = (ev) => (ev.stopPropagation(), step(-1));
+				next.onclick = (ev) => (ev.stopPropagation(), step(1));
+			}
+			show();
 			const close = () => {
 				box.remove();
 				document.removeEventListener("keydown", onKey, true);
 			};
 			const onKey = (k: KeyboardEvent) => {
-				if (k.key === "Escape") {
-					k.stopPropagation();
-					close();
-				}
+				if (k.key === "Escape") close();
+				else if (k.key === "ArrowLeft" && all.length > 1) step(-1);
+				else if (k.key === "ArrowRight" && all.length > 1) step(1);
+				else return;
+				k.stopPropagation();
+				k.preventDefault();
 			};
 			box.onclick = close;
 			document.addEventListener("keydown", onKey, true);
