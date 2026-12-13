@@ -1,10 +1,11 @@
-import { TFile } from "obsidian";
+import { TFile, normalizePath } from "obsidian";
 import { moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
 import { renderThread, RMsg } from "./chatrender";
 import { placeComments } from "./postimport";
 import { readArchive, writeArchive } from "./chatimport";
+import { attachmentDir, mapLimit, saveImage } from "./localimages";
 
 /**
  * 小红书 comment exports as CSV (社媒助手 「…的评论数据-….csv」: 评论ID, 评论内容, 评论时间, IP地址, 用户名称,
@@ -78,6 +79,102 @@ export interface XhsNote {
 	comments: XhsComment[];
 	/** every column of every row, as exported */
 	rows: Record<string, string>[];
+	/** the note's own details (社媒助手 笔记数据), when imported */
+	detail?: XhsDetail;
+}
+
+/** 社媒助手's note details: who wrote it, its pictures and counts */
+export interface XhsDetail {
+	id: string;
+	link: string;
+	type: string;
+	title: string;
+	body: string;
+	likes: number | null;
+	collects: number | null;
+	comments: number | null;
+	shares: number | null;
+	published: string;
+	updated: string;
+	ip: string;
+	authorId: string;
+	authorLink: string;
+	author: string;
+	redId: string;
+	fans: number | null;
+	liked: number | null;
+	bio: string;
+	cover: string;
+	images: string[];
+	video: string;
+	/** every field as exported */
+	raw: Record<string, string>;
+}
+
+const DETAIL_KEYS = ["笔记ID", "笔记链接", "笔记类型", "笔记标题", "笔记内容", "点赞量", "收藏量", "评论量", "分享量", "发布时间", "更新时间", "IP地址", "博主ID", "博主链接", "博主昵称", "图片数量", "笔记封面链接", "笔记图片链接", "视频链接", "笔记视频链接", "小红书号", "粉丝数", "获赞与收藏", "博主简介"];
+
+function toDetail(r: Record<string, string>): XhsDetail | null {
+	const g = (k: string) => (r[k] ?? "").trim();
+	const num = (k: string) => (g(k) === "" || Number.isNaN(Number(g(k))) ? null : Number(g(k)));
+	const id = g("笔记ID") || g("笔记链接").match(/\/(?:explore|discovery\/item)\/([0-9a-f]+)/)?.[1] || "";
+	if (!id) return null;
+	const urls = (s: string) => s.split(/[\s,，;；]+(?=https?:)|\n+/).map((x) => x.trim()).filter((x) => /^https?:/.test(x));
+	return {
+		id,
+		link: g("笔记链接"),
+		type: g("笔记类型"),
+		title: g("笔记标题"),
+		body: g("笔记内容"),
+		likes: num("点赞量"),
+		collects: num("收藏量"),
+		comments: num("评论量"),
+		shares: num("分享量"),
+		published: g("发布时间"),
+		updated: g("更新时间"),
+		ip: g("IP地址"),
+		authorId: g("博主ID"),
+		authorLink: g("博主链接") || profile(g("博主ID")),
+		author: g("博主昵称"),
+		redId: g("小红书号"),
+		fans: num("粉丝数"),
+		liked: num("获赞与收藏"),
+		bio: g("博主简介"),
+		cover: g("笔记封面链接"),
+		images: [...new Set(urls(g("笔记图片链接")))],
+		video: g("视频链接") || g("笔记视频链接"),
+		raw: r,
+	};
+}
+
+/** a 笔记数据 CSV (one note per row), or the same fields pasted as 「键：值」 lines */
+export function parseXhsDetails(text: string): XhsDetail[] | null {
+	const t = text.replace(/^\uFEFF/, "");
+	const firstLine = t.split(/\r?\n/, 1)[0];
+	if (firstLine.includes(",") && firstLine.includes("笔记ID") && firstLine.includes("博主昵称") && !firstLine.includes("评论ID")) {
+		const rows = parseCsv(t);
+		const head = rows[0].map((h) => h.trim());
+		return rows.slice(1).map((r) => toDetail(Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])))).filter((d): d is XhsDetail => !!d);
+	}
+	// 「笔记ID：…」 lines; a value may run over several lines (笔记内容, 博主简介)
+	if (!/^\s*笔记ID[：:]/m.test(t) || !/博主昵称[：:]/.test(t)) return null;
+	const out: XhsDetail[] = [];
+	let cur: Record<string, string> = {};
+	let key = "";
+	const flush = () => {
+		const d = toDetail(cur);
+		if (d) out.push(d);
+		cur = {};
+	};
+	for (const line of t.split(/\r?\n/)) {
+		const m = line.match(/^\s*([^：:\s]{2,8})[：:](.*)$/);
+		if (m && DETAIL_KEYS.includes(m[1])) {
+			if (m[1] === "笔记ID" && cur["笔记ID"]) flush();
+			key = m[1];
+			cur[key] = m[2].trim();
+		} else if (key) cur[key] = cur[key] ? `${cur[key]}\n${line}` : line;
+	}
+	flush();
+	return out;
 }
 
 export function parseXhsCsv(text: string): XhsNote[] | null {
@@ -191,15 +288,60 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 }
 
 /** 「发布于 11/20 07:57 · 点赞 1 · 评论 9（导出 9）」: the counts as they were at export time */
-export function infoLine(n: XhsNote): string {
+const FMT = ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"];
+
+/**
+ * When the note went up. The comment export gives Beijing time; the details export gives UTC
+ * (23:57 there is 07:57 in Beijing), so a details-only time is shifted to the plugin's time zone.
+ */
+export function publishedAt(n: XhsNote, tz = 480) {
+	if (n.time) {
+		const t = moment(n.time, FMT);
+		if (t.isValid()) return t;
+	}
+	if (n.detail?.published) {
+		const t = moment.utc(n.detail.published, FMT);
+		if (t.isValid()) return t.utcOffset(tz);
+	}
+	return null;
+}
+
+export function infoLine(n: XhsNote, tz = 480): string {
+	const d = n.detail;
 	const parts: string[] = [];
-	const t = n.time ? moment(n.time, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"]) : null;
-	if (t?.isValid()) parts.push(`发布于 ${t.format("YYYY-MM-DD HH:mm")}`);
-	if (n.likes != null) parts.push(`点赞 ${n.likes}`);
+	const t = publishedAt(n, tz);
+	if (t) parts.push(`发布于 ${t.format("YYYY-MM-DD HH:mm")}`);
+	if (d?.ip) parts.push(d.ip);
+	if (d?.type) parts.push(d.type);
+	const likes = d?.likes ?? n.likes;
+	if (likes != null) parts.push(`点赞 ${likes}`);
+	if (d?.collects != null) parts.push(`收藏 ${d.collects}`);
+	const total = d?.comments ?? n.commentTotal;
 	const got = n.comments.length;
-	if (n.commentTotal != null) parts.push(`评论 ${n.commentTotal}${n.commentTotal !== got ? `（导出 ${got}）` : ""}`);
+	if (total != null) parts.push(`评论 ${total}${got && total !== got ? `（导出 ${got}）` : ""}`);
+	if (d?.shares != null) parts.push(`分享 ${d.shares}`);
 	parts.push(`导出于 ${moment().format("YYYY-MM-DD HH:mm")}`);
 	return `*${parts.join(" · ")}*`;
+}
+
+/** the 博主 card: name (opens the profile), followers, likes, 小红书号 and bio; folded by default */
+export function authorCard(d: XhsDetail): string {
+	const name = d.authorLink ? `[${d.author.replace(/[[\]]/g, "")}](${d.authorLink})` : d.author;
+	const head = [`博主 · ${name}`, d.fans != null ? `粉丝 ${d.fans}` : "", d.liked != null ? `获赞与收藏 ${d.liked}` : ""].filter(Boolean).join(" · ");
+	const lines = [`> [!quote]- ${head}`];
+	if (d.redId) lines.push(`> 小红书号 ${d.redId}`);
+	if (d.bio) lines.push(...(d.redId ? [">"] : []), ...d.bio.split(/\n+/).map((l) => `> ${xhsEmoji(l.trim())}`));
+	return lines.join("\n");
+}
+
+const CARD_RE = /^> \[!quote\]-? 博主 · [^\n]*(?:\n>[^\n]*)*\n?/m;
+
+function placeCard(doc: string, card: string): string {
+	if (CARD_RE.test(doc)) return doc.replace(CARD_RE, `${card}\n`);
+	const info = doc.match(INFO_RE);
+	if (info) return doc.replace(INFO_RE, `${info[0]}\n\n${card}`);
+	const fmEnd = doc.match(/^---\n[\s\S]*?\n---\n?/)?.[0] ?? "";
+	return `${fmEnd}${card}\n\n${doc.slice(fmEnd.length).replace(/^\n+/, "")}`;
 }
 
 const INFO_RE = /^\*发布于[^\n]*导出于[^\n]*\*[ \t]*$/m;
@@ -228,7 +370,7 @@ async function archive(p: FlowKitPlugin, n: XhsNote): Promise<XhsNote> {
 	const rows = new Map<string, Record<string, string>>();
 	for (const r of old?.rows ?? []) rows.set(rowKey(r), r);
 	for (const r of n.rows) rows.set(rowKey(r), r);
-	const merged: XhsNote = { ...n, body: n.body || old?.body || "", comments: [...byId.values()], rows: [...rows.values()] };
+	const merged: XhsNote = { ...n, body: n.body || old?.body || "", comments: [...byId.values()], rows: [...rows.values()], detail: n.detail ?? old?.detail };
 	await writeArchive(p, key, JSON.stringify(merged));
 	return merged;
 }
@@ -260,9 +402,10 @@ export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boole
 	const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
 	if (!raw?.comments) return false;
 	const note = upgrade(raw);
-	const c = xhsCommentsMarkdown(note, String(fm(p.app, f)["作者"] ?? ""));
+	const c = xhsCommentsMarkdown(note, String(fm(p.app, f)["作者"] ?? "") || note.detail?.author || "");
 	await p.app.vault.process(f, (doc) => {
 		let d = placeComments(doc, c.md, c.count);
+		if (note.detail?.author && !CARD_RE.test(d)) d = placeCard(d, authorCard(note.detail));
 		// the info line keeps its export time; older notes get one
 		if (!INFO_RE.test(d)) d = placeInfo(d, infoLine(note));
 		return d;
@@ -290,12 +433,13 @@ export interface XhsImportResult {
 
 export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<XhsImportResult> {
 	const res: XhsImportResult = { created: [], updated: [], comments: 0, short: 0 };
-	for (const n of notes) {
-		await archive(p, n).catch(() => n);
-		res.comments += n.comments.length;
-		if (n.commentTotal != null && n.commentTotal > n.comments.length) res.short += n.commentTotal - n.comments.length;
+	for (const n0 of notes) {
+		const n = await archive(p, n0).catch(() => n0);
+		res.comments += n0.comments.length;
+		if (n0.commentTotal != null && n0.commentTotal > n0.comments.length) res.short += n0.commentTotal - n0.comments.length;
 		const existing = findNote(p, n);
-		const c = xhsCommentsMarkdown(n, existing ? String(fm(p.app, existing)["作者"] ?? "") : "");
+		const author = (existing ? String(fm(p.app, existing)["作者"] ?? "") : "") || n.detail?.author || "";
+		const c = xhsCommentsMarkdown(n, author);
 		if (existing) {
 			await p.app.vault.process(existing, (doc) => placeInfo(placeComments(doc, c.md, c.count), infoLine(n)));
 			res.updated.push(existing);
@@ -306,16 +450,109 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 			"---",
 			...(date?.isValid() ? [`日期: "${date.format("YYYY-MM-DD")}"`] : []),
 			...(n.link ? [`链接: "${n.link}"`] : []),
-			"作者:",
+			n.detail?.author ? `作者: "${n.detail.author}"` : "作者:",
 			"---",
 		].join("\n");
-		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${postBody(n)}`, c.md, c.count);
+		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${n.detail?.author ? `${authorCard(n.detail)}\n\n` : ""}${postBody(n)}`, c.md, c.count);
 		const folder = p.settings.dirs.note || "笔记";
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
 		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));
 	}
 	return res;
+}
+
+/** the note's pictures, downloaded next to its author's other attachments (达人MO-1120-0757-1.jpg) */
+async function notePictures(p: FlowKitPlugin, n: XhsNote): Promise<{ embeds: string[]; failed: number }> {
+	const d = n.detail;
+	if (!d?.images.length) return { embeds: [], failed: 0 };
+	const who = d.author || "小红书";
+	const at = publishedAt(n, p.settings.chatTz ?? 480);
+	const dir = attachmentDir(p, who);
+	const embeds: string[] = [];
+	let failed = 0;
+	await mapLimit(d.images, 3, async (u, i) => {
+		const name = `${who}-${at ? at.format("MMDD-HHmm") : n.id.slice(-6)}-${i + 1}`;
+		const have = ["jpg", "png", "webp", "gif", "avif"].map((e) => normalizePath(`${dir}/${sanitizeFileName(name)}.${e}`)).find((x) => p.app.vault.getAbstractFileByPath(x));
+		const path = have ?? (await saveImage(p, u, name, who));
+		if (path) embeds[i] = `![[${path.split("/").pop()}]]`;
+		else {
+			embeds[i] = `![](${u})`;
+			failed++;
+		}
+	});
+	return { embeds: embeds.filter(Boolean), failed };
+}
+
+/** put the pictures right under the post text, before 「## 评论」, once */
+function placePictures(doc: string, embeds: string[]): string {
+	if (!embeds.length) return doc;
+	const missing = embeds.filter((e) => !doc.includes(e));
+	if (!missing.length) return doc;
+	const block = missing.join("\n");
+	const m = doc.match(/^## 评论[^\n]*$/m);
+	if (!m) return `${doc.replace(/\s+$/, "")}\n\n${block}\n`;
+	const head = doc.slice(0, m.index!).replace(/\s+$/, "");
+	return `${head}\n\n${block}\n\n${doc.slice(m.index!)}`;
+}
+
+export interface XhsDetailResult {
+	created: TFile[];
+	updated: TFile[];
+	pictures: number;
+	failed: number;
+}
+
+/** import 笔记数据: author, pictures, counts and the 博主 card, into the same note as the comments */
+export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): Promise<XhsDetailResult> {
+	const tz = p.settings.chatTz ?? 480;
+	const res: XhsDetailResult = { created: [], updated: [], pictures: 0, failed: 0 };
+	for (const d of details) {
+		const old = (await readArchive(p, `xhs-${d.id}`).catch(() => null)) as XhsNote | null;
+		const base: XhsNote = old
+			? upgrade(old)
+			: { id: d.id, title: d.title, body: d.body, link: d.link, time: "", likes: null, commentTotal: null, topics: [], comments: [], rows: [] };
+		const n: XhsNote = { ...base, title: base.title || d.title, body: d.body || base.body, link: base.link || d.link, detail: d };
+		await writeArchive(p, `xhs-${d.id}`, JSON.stringify(n)).catch(() => {});
+		const pics = await notePictures(p, n);
+		res.pictures += pics.embeds.length - pics.failed;
+		res.failed += pics.failed;
+		const existing = findNote(p, n);
+		if (existing) {
+			if (!String(fm(p.app, existing)["作者"] ?? "").trim() && d.author) await p.app.fileManager.processFrontMatter(existing, (f) => (f["作者"] = d.author));
+			const c = xhsCommentsMarkdown(n, String(fm(p.app, existing)["作者"] ?? "") || d.author);
+			await p.app.vault.process(existing, (doc) => {
+				let x = placeInfo(doc, infoLine(n, tz));
+				if (d.author) x = placeCard(x, authorCard(d));
+				x = placePictures(x, pics.embeds);
+				return n.comments.length ? placeComments(x, c.md, c.count) : x;
+			});
+			res.updated.push(existing);
+			continue;
+		}
+		const at = publishedAt(n, tz);
+		const yaml = ["---", ...(at ? [`日期: "${at.format("YYYY-MM-DD")}"`] : []), ...(n.link ? [`链接: "${n.link}"`] : []), d.author ? `作者: "${d.author}"` : "作者:", "---"].join("\n");
+		let doc = `${yaml}\n${infoLine(n, tz)}\n\n${d.author ? `${authorCard(d)}\n\n` : ""}${postBody(n)}\n`;
+		doc = placePictures(doc, pics.embeds);
+		if (n.comments.length) {
+			const c = xhsCommentsMarkdown(n, d.author);
+			doc = placeComments(doc, c.md, c.count);
+		}
+		const folder = p.settings.dirs.note || "笔记";
+		await ensureFolder(p.app, folder);
+		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
+		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));
+	}
+	return res;
+}
+
+export function xhsDetailSummary(r: XhsDetailResult): string {
+	const parts: string[] = [];
+	if (r.created.length) parts.push(`新增 ${r.created.length} 篇小红书笔记`);
+	if (r.updated.length) parts.push(`补全 ${r.updated.length} 篇的作者、图片和数据`);
+	if (r.pictures) parts.push(`下载 ${r.pictures} 张图片`);
+	if (r.failed) parts.push(`${r.failed} 张没下载下来，下次导入再试`);
+	return parts.join("；") || "没有新内容";
 }
 
 export function xhsSummary(r: XhsImportResult): string {

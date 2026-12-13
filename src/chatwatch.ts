@@ -2,14 +2,14 @@ import { Notice, Platform } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { importSummary, importThreads, parseSubstackChat } from "./chatimport";
 import { importPosts, parsePostExport, postSummary } from "./postimport";
-import { importXhs, parseXhsCsv, xhsSummary } from "./xhsimport";
+import { importXhs, importXhsDetails, parseXhsCsv, parseXhsDetails, xhsDetailSummary, xhsSummary } from "./xhsimport";
 
 /**
  * Desktop only: watch the Downloads folder for substack-chat-*.json written by the
  * "抓取聊天 → Obsidian" bookmark, import them, then remove the downloaded file
  * (every message is kept in the plugin's hidden chat-archive, so nothing is lost).
  */
-const PATTERN = /^substack[-_].*\.json$|评论数据.*\.csv$/i;
+const PATTERN = /^substack[-_].*\.json$|(评论数据|笔记数据|社媒助手).*\.csv$/i;
 
 export function defaultWatchDir(): string {
 	try {
@@ -83,6 +83,16 @@ export function startChatWatch(p: FlowKitPlugin) {
 					const r = await importXhs(p, xhs);
 					await toRecycleBin(fs, full);
 					new Notice(`FlowKit 已自动导入小红书评论\n${xhsSummary(r)}`, 10000);
+					const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
+					if (open) await p.app.workspace.getLeaf(false).openFile(open);
+					continue;
+				}
+				const details = /\.csv$/i.test(n) ? parseXhsDetails(text) : null;
+				if (details) {
+					if (!details.length) continue;
+					const r = await importXhsDetails(p, details);
+					await toRecycleBin(fs, full);
+					new Notice(`FlowKit 已自动导入小红书笔记详情\n${xhsDetailSummary(r)}`, 10000);
 					const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
 					if (open) await p.app.workspace.getLeaf(false).openFile(open);
 					continue;

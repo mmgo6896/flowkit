@@ -9,7 +9,7 @@ import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
 import { renderThread, RMsg } from "./chatrender";
 import { importPosts, parsePostExport, postSummary } from "./postimport";
-import { importXhs, parseXhsCsv, xhsSummary } from "./xhsimport";
+import { importXhs, importXhsDetails, parseXhsCsv, parseXhsDetails, xhsDetailSummary, xhsSummary } from "./xhsimport";
 
 /**
  * Import a Substack chat thread from the JSON the page itself loads
@@ -492,6 +492,15 @@ export class ChatImportModal extends Modal {
 					if (xhs?.length) {
 						const r = await importXhs(this.plugin, xhs);
 						new Notice(xhsSummary(r), 10000);
+						this.close();
+						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
+						if (open) await this.app.workspace.getLeaf(false).openFile(open);
+						return;
+					}
+					const details = parseXhsDetails(this.text);
+					if (details?.length) {
+						const r = await importXhsDetails(this.plugin, details);
+						new Notice(xhsDetailSummary(r), 10000);
 						this.close();
 						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
 						if (open) await this.app.workspace.getLeaf(false).openFile(open);
