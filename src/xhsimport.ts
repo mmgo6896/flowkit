@@ -272,7 +272,8 @@ function postBody(n: XhsNote): string {
 function commentText(c: XhsComment): string {
 	const t = xhsEmoji(c.text);
 	// a reply inside a thread that answers someone other than the thread starter
-	return c.top && c.quoteId && c.quoteId !== c.top && c.quoteUser ? `回复 **${c.quoteUser}**：${t}` : t;
+	const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	return c.top && c.quoteId && c.quoteId !== c.top && c.quoteUser ? `<span class="fk-reply-to">回复 ${esc(c.quoteUser)}</span> ${t}` : t;
 }
 
 export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; count: number } {
@@ -280,7 +281,7 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 	const who = author.replace(/^\[\[|\]\]$/g, "").trim();
 	const msg = (c: XhsComment): RMsg => ({
 		name: c.userLink ? `[${c.user.replace(/[[\]]/g, "")}](${c.userLink})` : c.user,
-		meta: [c.ip, c.likes ? `♡${c.likes}` : ""].filter(Boolean).join(" · "),
+		meta: c.ip,
 		isAuthor: !!who && c.user === who,
 		at: at(c.time),
 		text: commentText(c),
@@ -288,7 +289,8 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 		kids: [],
 	});
 	const byTime = (a: XhsComment, b: XhsComment) => a.time.localeCompare(b.time);
-	const tops = n.comments.filter((c) => !c.top).sort(byTime);
+	// newest thread first; inside a thread the replies read in order
+	const tops = n.comments.filter((c) => !c.top).sort((a, b) => byTime(b, a));
 	const topIds = new Set(tops.map((c) => c.id));
 	const roots: RMsg[] = tops.map((t) => {
 		const m = msg(t);
@@ -299,9 +301,9 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 		return m;
 	});
 	// replies whose first-level comment is missing from the export: show them on their own
-	for (const c of n.comments.filter((c) => c.top && !topIds.has(c.top)).sort(byTime)) roots.push(msg(c));
+	for (const c of n.comments.filter((c) => c.top && !topIds.has(c.top)).sort((a, b) => byTime(b, a))) roots.push(msg(c));
 	if (!roots.length) return { md: "", count: 0 };
-	const md = renderThread(roots, { days: false, burstMinutes: -1, timeInTitle: true, stamp: (t) => t.format("M/D HH:mm") });
+	const md = renderThread(roots, { days: false, burstMinutes: -1, timeInTitle: true, thread: true, stamp: (t) => t.format("M/D HH:mm") });
 	return { md, count: n.comments.length };
 }
 
@@ -425,7 +427,7 @@ export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boole
 	return true;
 }
 
-export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-style-2"): Promise<number> {
+export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-threads-1"): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes(flag)) return 0;
 	let n = 0;

@@ -701,3 +701,25 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 	margin: 2.2em 0 1.2em;
 }
 .callout[data-callout="chat"] .callout-title-inner a.external-link::after { display: none !important; }
+
+/* ---------- comment threads (> [!chat|thread]) ----------
+   close things sit close: a name right above its text, replies on one continuous rail;
+   unrelated threads get more room */
+.callout[data-callout="chat"][data-callout-metadata~="thread"] { margin: 0 0 1.9em; }
+.callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-title { padding-bottom: 0; }
+.callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-content > p { margin: 0.05em 0 0.15em; max-width: 42em; }
+.callout[data-callout="chat"][data-callout-metadata~="thread"] .callout[data-callout="chat"] {
+	margin: 0;
+	padding: 0.4em 0 0.4em 0.9em;
+	border-left: 2px solid var(--background-modifier-border);
+}
+/* the rail starts a little below the thread's first message */
+.callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-content > p + .callout[data-callout="chat"] { margin-top: 0.45em; }
+/* 「回复 达人MO」: a quiet pointer, not a second name */
+.callout[data-callout="chat"] .fk-reply-to { color: var(--text-faint); margin-right: 0.35em; }
+/* the author's own replies: a faint wash, easy to pick out while scrolling */
+.callout[data-callout="chat"][data-callout-metadata~="thread"]:has(> .callout-title code) {
+	background: rgba(var(--fk-accent-rgb), 0.055);
+	border-radius: 0 6px 6px 0;
+}
+.callout[data-callout="chat"][data-callout-metadata~="thread"]:not(.callout .callout):has(> .callout-title code) { padding: 0.45em 0.7em; margin-left: -0.7em; border-radius: 6px; }

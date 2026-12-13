@@ -13,6 +13,7 @@ import { authorOfNote, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xh
 import { askFollow, authorToSource } from "./blogger";
 import { moveToAttachmentFolder } from "./localimages";
 import { offerSnapshotRemoval, removeSnapshots } from "./snapshot";
+import { rerenderPostComments } from "./postimport";
 import { ACTIONS, actionById } from "./actions";
 import {
 	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, commentHeadings, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
@@ -144,6 +145,7 @@ export default class FlowKitPlugin extends Plugin {
 			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			offerSnapshotRemoval(this);
+			await rerenderPostComments(this).catch(() => 0);
 			const xr = await rerenderXhsNotes(this).catch(() => 0);
 			// filling in 作者 on a 小红书 note marks that person's comments
 			const lastAuthor = new Map<string, string>();

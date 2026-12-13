@@ -32,7 +32,11 @@ export interface RenderOptions {
 	timeInTitle?: boolean;
 	/** how a time is written on a card (default HH:mm) */
 	stamp?: (t: Moment) => string;
+	/** comment threads (小红书 / Substack post comments): styled as threads, not as a chat */
+	thread?: boolean;
 }
+
+let threadFlag = false;
 
 let stampFn = (t: Moment) => t.format("HH:mm");
 
@@ -70,7 +74,7 @@ function card(burst: RMsg[], depth: number, showName: boolean, timeInTitle: bool
 	}
 	const when = [first.meta, timeInTitle && first.at ? hm(first.at) : ""].filter(Boolean).join(" · ");
 	if (when) title.push(`*${when}*`);
-	const kind = !showName && !timeInTitle ? "[!chat|solo]" : "[!chat]";
+	const kind = !showName && !timeInTitle ? "[!chat|solo]" : threadFlag ? "[!chat|thread]" : "[!chat]";
 	const out = [`${"> ".repeat(depth)}${kind} ${title.join(" ")}`.trimEnd()];
 
 	const paras: string[] = [];
@@ -127,6 +131,7 @@ function bursts(msgs: RMsg[], minutes: number): RMsg[][] {
 export function renderThread(roots: RMsg[], opts: RenderOptions = {}): string {
 	const H = "#".repeat(Math.min(6, opts.level ?? 4));
 	stampFn = opts.stamp ?? ((t: Moment) => t.format("HH:mm"));
+	threadFlag = !!opts.thread;
 	const solo = names(roots).size <= 1;
 	const out: string[] = [];
 	let day = "";

@@ -6,7 +6,7 @@ import { areaOfSource, folderForMaterial } from "./areafolders";
 import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
 import { attachmentDir, mapLimit, saveImage } from "./localimages";
-import { readArchive, writeArchive } from "./chatimport";
+import { archiveDir, readArchive, writeArchive } from "./chatimport";
 import { areaNames } from "./core";
 import { renderThread, RMsg } from "./chatrender";
 
@@ -211,10 +211,13 @@ function countAll(list: RMsg[]): number {
 export function commentsMarkdown(list: any[], tz = 480): { md: string; count: number } {
 	const roots = commentTree(list, tz);
 	if (!roots.length) return { md: "", count: 0 };
+	// newest thread first, as with 小红书
+	roots.sort((a, b) => (b.at?.valueOf() ?? 0) - (a.at?.valueOf() ?? 0));
 	const md = renderThread(roots, {
 		days: false,
 		burstMinutes: -1,
 		timeInTitle: true,
+		thread: true,
 		stamp: (t) => t.format("M/D HH:mm"),
 	});
 	return { md, count: countAll(roots) };
@@ -359,3 +362,30 @@ export function postSummary(r: PostImportResult): string {
 	return parts.join("；") || "没有新内容";
 }
 
+
+/** re-render the comments of imported Substack posts from the archive, after a layout change */
+export async function rerenderPostComments(p: FlowKitPlugin, flag = "post-threads-1"): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes(flag)) return 0;
+	const byLink = new Map<string, any>();
+	try {
+		const list = await p.app.vault.adapter.list(archiveDir(p));
+		for (const f of list.files.filter((x) => /\/post-[^/]+\.json$/.test(x))) {
+			const raw = JSON.parse(await p.app.vault.adapter.read(f));
+			if (raw?.canonical_url) byLink.set(String(raw.canonical_url), raw);
+		}
+	} catch {
+		/* no archive yet */
+	}
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		const raw = byLink.get(String(fm(p.app, f)["链接"] ?? ""));
+		if (!raw) continue;
+		const c = commentsMarkdown(Array.isArray(raw.comments) ? raw.comments : [], s.chatTz ?? 480);
+		await p.app.vault.process(f, (doc) => placeComments(doc, c.md, c.count));
+		n++;
+	}
+	(s.done ??= []).push(flag);
+	await p.saveSettings();
+	return n;
+}
