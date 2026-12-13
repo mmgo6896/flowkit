@@ -290,18 +290,12 @@ export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; coun
 /** 「发布于 11/20 07:57 · 点赞 1 · 评论 9（导出 9）」: the counts as they were at export time */
 const FMT = ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"];
 
-/**
- * When the note went up. The comment export gives Beijing time; the details export gives UTC
- * (23:57 there is 07:57 in Beijing), so a details-only time is shifted to the plugin's time zone.
- */
-export function publishedAt(n: XhsNote, tz = 480) {
-	if (n.time) {
-		const t = moment(n.time, FMT);
+/** when the note went up (社媒助手 writes Beijing time in both exports) */
+export function publishedAt(n: XhsNote, _tz = 480) {
+	for (const s of [n.time, n.detail?.published]) {
+		if (!s) continue;
+		const t = moment(s, FMT);
 		if (t.isValid()) return t;
-	}
-	if (n.detail?.published) {
-		const t = moment.utc(n.detail.published, FMT);
-		if (t.isValid()) return t.utcOffset(tz);
 	}
 	return null;
 }
@@ -312,15 +306,15 @@ export function infoLine(n: XhsNote, tz = 480): string {
 	const t = publishedAt(n, tz);
 	if (t) parts.push(`发布于 ${t.format("YYYY-MM-DD HH:mm")}`);
 	if (d?.ip) parts.push(d.ip);
-	if (d?.type) parts.push(d.type);
 	const likes = d?.likes ?? n.likes;
 	if (likes != null) parts.push(`点赞 ${likes}`);
 	if (d?.collects != null) parts.push(`收藏 ${d.collects}`);
 	const total = d?.comments ?? n.commentTotal;
 	const got = n.comments.length;
 	if (total != null) parts.push(`评论 ${total}${got && total !== got ? `（导出 ${got}）` : ""}`);
-	if (d?.shares != null) parts.push(`分享 ${d.shares}`);
-	parts.push(`导出于 ${moment().format("YYYY-MM-DD HH:mm")}`);
+	// the moment these numbers were taken: 社媒助手's 采集时间 when there is one
+	const taken = d?.raw?.["采集时间"] ? moment(d.raw["采集时间"], FMT) : null;
+	parts.push(`导出于 ${(taken?.isValid() ? taken : moment()).format("YYYY-MM-DD HH:mm")}`);
 	return `*${parts.join(" · ")}*`;
 }
 
