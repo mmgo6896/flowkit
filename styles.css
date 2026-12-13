@@ -707,7 +707,7 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
    unrelated threads get more room */
 .callout[data-callout="chat"][data-callout-metadata~="thread"] { margin: 0 0 1.9em; }
 .callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-title { padding-bottom: 0; }
-.callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-content > p { margin: 0.05em 0 0.15em; max-width: 42em; }
+.callout[data-callout="chat"][data-callout-metadata~="thread"] > .callout-content > p { margin: 0.05em 0 0.15em; }
 .callout[data-callout="chat"][data-callout-metadata~="thread"] .callout[data-callout="chat"] {
 	margin: 0;
 	padding: 0.4em 0 0.4em 0.9em;
