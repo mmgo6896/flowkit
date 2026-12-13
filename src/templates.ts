@@ -48,6 +48,38 @@ export function areaInfoBase(settings: FlowKitSettings): string[] {
 /** source pages (投资/Mistery/Mistery.md) are folders, not content: leave them out of the area table */
 export const SKIP_SOURCE_PAGES = `    - '!file.folder.endsWith("/" + file.basename)'`;
 
+/**
+ * Two more views on an area page: 资料 (from outside — it has a link or a source) and 笔记 (written by
+ * you — neither). The 按来源 view groups by 博主.
+ */
+export const SPLIT_VIEWS = [
+	"  - type: table",
+	"    name: 资料",
+	"    filters:",
+	"      or:",
+	'        - file.hasProperty("链接")',
+	'        - file.hasProperty("来源")',
+	"    order:",
+	"      - file.name",
+	"      - 来源",
+	"      - 日期",
+	"    sort:",
+	"      - property: 日期",
+	"        direction: DESC",
+	"  - type: table",
+	"    name: 笔记",
+	"    filters:",
+	"      and:",
+	"        - '!file.hasProperty(\"链接\")'",
+	"        - '!file.hasProperty(\"来源\")'",
+	"    order:",
+	"      - file.name",
+	'      - "file.mtime"',
+	"    sort:",
+	'      - property: "file.mtime"',
+	"        direction: DESC",
+];
+
 export function areaBase(settings: FlowKitSettings): string[] {
 	return [
 		"```base",
@@ -71,6 +103,7 @@ export function areaBase(settings: FlowKitSettings): string[] {
 		"    sort:",
 		"      - property: 日期",
 		"        direction: DESC",
+		...SPLIT_VIEWS,
 		"  - type: table",
 		"    name: 按来源",
 		"    order:",

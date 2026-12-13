@@ -6,7 +6,7 @@ import { moment, Moment, MomentInput } from "./moment";
 import type FlowKitPlugin from "./main";
 import { KIND_LABEL, kindValue, kindFromValue, ObjectKind, OBJECT_KINDS, RouteGroup, VISIBLE_KINDS } from "./settings";
 import { attachmentFolderSetting } from "./localimages";
-import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
+import { PROJECT_TYPE_TEMPLATES, SKIP_SOURCE_PAGES, SPLIT_VIEWS, areaBase, overviewBase, tradeTableBlock, areaInfoBase, legacyTopDesignContent, topDesignContent, defaultObjectTemplate, defaultPeriodicTemplate, homeBases, infoOverviewBase, notesOverviewBase, projectsOverviewBase, relatedBase } from "./templates";
 import { SourcePicker, ensureSource, planInfoFlatten, runInfoFlatten } from "./sources";
 import {
 	asArray, ensureFolder, fileKind, fm, isExcluded, isFolderPageName, isSourceByPlace, sourceFolderOf, parentPath, sanitizeFileName, statusOf, uniquePath, wikiLink, writeFile,
@@ -1604,6 +1604,8 @@ export function mergeAreaTables(t: string, block: string): string {
 		// 2.5.5 put a "### 这个领域的内容" heading above the table; the page title already says it
 		let out = dateColumns(t.replace(/^### 这个领域的内容[ \t]*\n+(?=```base)/m, ""));
 		if (!out.includes(SKIP_SOURCE_PAGES.trim())) out = out.replace(/^(    - '!file\.inFolder\("[^"]*"\)'\n)(    - or:\n        - file\.inFolder\(this\.file\.folder\))/m, `$1${SKIP_SOURCE_PAGES}\n$2`);
+		// 资料 / 笔记 views, before 按来源
+		if (!/^    name: 资料$/m.test(out)) out = out.replace(/^(  - type: table\n    name: 按来源)$/m, `${SPLIT_VIEWS.join("\n")}\n$1`);
 		return out;
 	}
 	const GEN = /(?:^###[^\n]*\n+)?```base\n(?:(?!```)[\s\S])*?this\.file(?:(?!```)[\s\S])*?```[ \t]*\n?/gm;

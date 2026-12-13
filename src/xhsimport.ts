@@ -6,6 +6,24 @@ import { renderThread, RMsg } from "./chatrender";
 import { placeComments } from "./postimport";
 import { readArchive, writeArchive } from "./chatimport";
 import { attachmentDir, mapLimit, saveImage } from "./localimages";
+import { sourcePages } from "./sources";
+import { asArray } from "./utils";
+
+/** who wrote a note: its 来源 link (or 作者, written by older versions) */
+export function authorOfNote(p: FlowKitPlugin, f: TFile): string {
+	const front = fm(p.app, f);
+	const src = asArray(front["来源"]).map((v) => v.replace(/^\[\[|\]\]$/g, "").split("|")[0].trim()).find(Boolean);
+	return src || String(front["作者"] ?? "").trim();
+}
+
+/** a followed blogger's folder (生意/达人MO/), where new notes of theirs go; otherwise 笔记/ */
+function folderFor(p: FlowKitPlugin, author: string): string {
+	const page = author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(author)) : null;
+	if (page?.parent && page.parent.path !== "/") return page.parent.path;
+	return p.settings.dirs.note || "笔记";
+}
+
+const sourceYaml = (author: string) => (author ? ["来源:", `  - "[[${author.replace(/"/g, "")}]]"`] : []);
 
 /**
  * 小红书 comment exports as CSV (社媒助手 「…的评论数据-….csv」: 评论ID, 评论内容, 评论时间, IP地址, 用户名称,
@@ -396,7 +414,7 @@ export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boole
 	const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
 	if (!raw?.comments) return false;
 	const note = upgrade(raw);
-	const c = xhsCommentsMarkdown(note, String(fm(p.app, f)["作者"] ?? "") || note.detail?.author || "");
+	const c = xhsCommentsMarkdown(note, authorOfNote(p, f) || note.detail?.author || "");
 	await p.app.vault.process(f, (doc) => {
 		let d = placeComments(doc, c.md, c.count);
 		if (note.detail?.author && !CARD_RE.test(d)) d = placeCard(d, authorCard(note.detail));
@@ -432,7 +450,7 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 		res.comments += n0.comments.length;
 		if (n0.commentTotal != null && n0.commentTotal > n0.comments.length) res.short += n0.commentTotal - n0.comments.length;
 		const existing = findNote(p, n);
-		const author = (existing ? String(fm(p.app, existing)["作者"] ?? "") : "") || n.detail?.author || "";
+		const author = (existing ? authorOfNote(p, existing) : "") || n.detail?.author || "";
 		const c = xhsCommentsMarkdown(n, author);
 		if (existing) {
 			await p.app.vault.process(existing, (doc) => placeInfo(placeComments(doc, c.md, c.count), infoLine(n)));
@@ -444,11 +462,11 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 			"---",
 			...(date?.isValid() ? [`日期: "${date.format("YYYY-MM-DD")}"`] : []),
 			...(n.link ? [`链接: "${n.link}"`] : []),
-			n.detail?.author ? `作者: "${n.detail.author}"` : "作者:",
+			...sourceYaml(author),
 			"---",
 		].join("\n");
 		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${n.detail?.author ? `${authorCard(n.detail)}\n\n` : ""}${postBody(n)}`, c.md, c.count);
-		const folder = p.settings.dirs.note || "笔记";
+		const folder = folderFor(p, author);
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
 		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));
@@ -508,13 +526,19 @@ export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): 
 			: { id: d.id, title: d.title, body: d.body, link: d.link, time: "", likes: null, commentTotal: null, topics: [], comments: [], rows: [] };
 		const n: XhsNote = { ...base, title: base.title || d.title, body: d.body || base.body, link: base.link || d.link, detail: d };
 		await writeArchive(p, `xhs-${d.id}`, JSON.stringify(n)).catch(() => {});
+		// a followed blogger's page shows their latest profile card
+		const page = d.author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(d.author)) : null;
+		if (page) {
+			const card = authorCard(d).replace(/^> \[!quote\]- /, "> [!quote]+ ");
+			await p.app.vault.process(page, (doc) => (CARD_RE.test(doc) ? doc.replace(CARD_RE, `${card}\n`) : `${card}\n\n${doc.replace(/^\n+/, "")}`));
+		}
 		const pics = await notePictures(p, n);
 		res.pictures += pics.embeds.length - pics.failed;
 		res.failed += pics.failed;
 		const existing = findNote(p, n);
 		if (existing) {
-			if (!String(fm(p.app, existing)["作者"] ?? "").trim() && d.author) await p.app.fileManager.processFrontMatter(existing, (f) => (f["作者"] = d.author));
-			const c = xhsCommentsMarkdown(n, String(fm(p.app, existing)["作者"] ?? "") || d.author);
+			if (!authorOfNote(p, existing) && d.author) await p.app.fileManager.processFrontMatter(existing, (f) => (f["来源"] = [`[[${d.author}]]`]));
+			const c = xhsCommentsMarkdown(n, authorOfNote(p, existing) || d.author);
 			await p.app.vault.process(existing, (doc) => {
 				let x = placeInfo(doc, infoLine(n, tz));
 				if (d.author) x = placeCard(x, authorCard(d));
@@ -525,14 +549,14 @@ export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): 
 			continue;
 		}
 		const at = publishedAt(n, tz);
-		const yaml = ["---", ...(at ? [`日期: "${at.format("YYYY-MM-DD")}"`] : []), ...(n.link ? [`链接: "${n.link}"`] : []), d.author ? `作者: "${d.author}"` : "作者:", "---"].join("\n");
+		const yaml = ["---", ...(at ? [`日期: "${at.format("YYYY-MM-DD")}"`] : []), ...(n.link ? [`链接: "${n.link}"`] : []), ...sourceYaml(d.author), "---"].join("\n");
 		let doc = `${yaml}\n${infoLine(n, tz)}\n\n${d.author ? `${authorCard(d)}\n\n` : ""}${postBody(n)}\n`;
 		doc = placePictures(doc, pics.embeds);
 		if (n.comments.length) {
 			const c = xhsCommentsMarkdown(n, d.author);
 			doc = placeComments(doc, c.md, c.count);
 		}
-		const folder = p.settings.dirs.note || "笔记";
+		const folder = folderFor(p, d.author);
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
 		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));

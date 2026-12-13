@@ -9,7 +9,8 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
-import { rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
+import { authorOfNote, rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
+import { askFollow, authorToSource } from "./blogger";
 import { moveToAttachmentFolder } from "./localimages";
 import { ACTIONS, actionById } from "./actions";
 import {
@@ -79,6 +80,9 @@ export default class FlowKitPlugin extends Plugin {
 			menu.addItem((i) => i.setTitle("加入顶层设计").setIcon("pin").onClick(() => pinToTopDesign(this, file)));
 			if (file.extension !== "md") return;
 			menu.addItem((i) => i.setTitle("FlowKit：排期 / 提醒").setIcon("alarm-clock").onClick(() => new ScheduleModal(this, file).open()));
+			// a 小红书 note whose blogger has no folder of their own yet
+			if (xhsNoteId(this, file) && authorOfNote(this, file) && !isSourceByPlace(this.app, this.settings, file) && file.parent?.name !== authorOfNote(this, file))
+				menu.addItem((i) => i.setTitle(`关注博主「${authorOfNote(this, file)}」`).setIcon("user-plus").onClick(() => askFollow(this, file)));
 		}));
 		this.registerEvent(this.app.workspace.on("editor-menu", (menu, editor) => {
 			if (!this.settings.features.scratch || !editor.getSelection()) return;
@@ -144,13 +148,15 @@ export default class FlowKitPlugin extends Plugin {
 			this.registerEvent(
 				this.app.metadataCache.on("changed", (f, _d, cache) => {
 					if (!xhsNoteId(this, f)) return;
-					const a = String(cache?.frontmatter?.["作者"] ?? "");
+					const a = authorOfNote(this, f);
 					const before = lastAuthor.get(f.path);
 					lastAuthor.set(f.path, a);
 					if (before !== undefined && before !== a) void rerenderXhsNote(this, f);
 				}),
 			);
-			for (const f of this.app.vault.getMarkdownFiles()) if (xhsNoteId(this, f)) lastAuthor.set(f.path, String(this.app.metadataCache.getFileCache(f)?.frontmatter?.["作者"] ?? ""));
+			for (const f of this.app.vault.getMarkdownFiles()) if (xhsNoteId(this, f)) lastAuthor.set(f.path, authorOfNote(this, f));
+			const toSource = await authorToSource(this).catch(() => 0);
+			if (toSource) new Notice(`FlowKit：${toSource} 篇小红书笔记的「作者」改成了「来源」链接`, 6000);
 			if (xr) new Notice(`FlowKit：${xr} 篇小红书笔记的评论按新格式重排了（名字可点开主页）`, 7000);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
 			if (leanM) new Notice(`FlowKit：${leanM} 篇去掉了重复的属性，只留 来源 · 日期 · 链接`, 7000);
@@ -403,6 +409,10 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("simplify", "简化文件夹结构（项目平铺、关闭自动路由）", () => new SimplifyModal(this).open());
 		cmd("flatten-notes", "整理笔记结构（全部按时间放进笔记文件夹）", () => new FlattenModal(this).open());
 		cmd("route-all", "整理全库路由", async () => new Notice(`已移动 ${await this.router.routeAll()} 个文件`));
+		cmd("follow-blogger", "关注当前笔记的博主（建博主文件夹）", () => {
+			const f = this.app.workspace.getActiveFile();
+			if (f) askFollow(this, f);
+		});
 		cmd("setup", "初始化库结构", async () => new Notice(`完成，新建 ${await setupVault(this)} 个文件`));
 		cmd("focus-start", "开始 / 暂停专注", () => {
 			const f = this.focus;
