@@ -9,11 +9,11 @@ import { cleanCurrent } from "./clean";
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { fileKind, isSourceByPlace } from "./utils";
 import { addHealthBlock, registerHealthBlock } from "./healthblock";
-import { rerenderXhsNotes } from "./xhsimport";
+import { rerenderXhsNote, rerenderXhsNotes, xhsNoteId } from "./xhsimport";
 import { moveToAttachmentFolder } from "./localimages";
 import { ACTIONS, actionById } from "./actions";
 import {
-	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
+	AreaHealthModal, CleanupModal, CreateObjectModal, FlattenModal, Router, flattenTemplates, findTemplateFolder, upgradeHomeBases, flattenHome, dropOverview, pinToTopDesign, templateBlankNote, plainNotes, leanSources, leanMaterial, tidyDateNames, sourceDateColumns, tidyAreaPages, tidyAreaPage, leadingLine, commentHeadings, renameInvestArea, openTopDesign, SimplifyModal, TidyModal, completeObject, openTradeReview, insertProjectType, insertRelatedBase, openPeriodic, pickRelation, setupVault,
 } from "./core";
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
@@ -135,9 +135,22 @@ export default class FlowKitPlugin extends Plugin {
 			await tidyAreaPages(this).catch(() => 0);
 			if (await addHealthBlock(this).catch(() => false)) new Notice("FlowKit：健康页加上了最近 30 天的身体数据", 6000);
 			await leadingLine(this).catch(() => 0);
+			await commentHeadings(this).catch(() => 0);
 			const movedImgs = await moveToAttachmentFolder(this).catch(() => 0);
 			if (movedImgs) new Notice(`FlowKit：${movedImgs} 个图片移到了 Obsidian 设置的附件文件夹，笔记里的链接已跟着更新`, 8000);
 			const xr = await rerenderXhsNotes(this).catch(() => 0);
+			// filling in 作者 on a 小红书 note marks that person's comments
+			const lastAuthor = new Map<string, string>();
+			this.registerEvent(
+				this.app.metadataCache.on("changed", (f, _d, cache) => {
+					if (!xhsNoteId(this, f)) return;
+					const a = String(cache?.frontmatter?.["作者"] ?? "");
+					const before = lastAuthor.get(f.path);
+					lastAuthor.set(f.path, a);
+					if (before !== undefined && before !== a) void rerenderXhsNote(this, f);
+				}),
+			);
+			for (const f of this.app.vault.getMarkdownFiles()) if (xhsNoteId(this, f)) lastAuthor.set(f.path, String(this.app.metadataCache.getFileCache(f)?.frontmatter?.["作者"] ?? ""));
 			if (xr) new Notice(`FlowKit：${xr} 篇小红书笔记的评论按新格式重排了（名字可点开主页）`, 7000);
 			if (renamed) new Notice(`FlowKit：${renamed} 个文件名的日期改成了「12-03 早盘」这种写法`, 7000);
 			if (leanM) new Notice(`FlowKit：${leanM} 篇去掉了重复的属性，只留 来源 · 日期 · 链接`, 7000);

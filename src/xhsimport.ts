@@ -131,26 +131,42 @@ export function parseXhsCsv(text: string): XhsNote[] | null {
 	return [...notes.values()];
 }
 
+/** 小红书 emoji codes ([笑哭R]) → emoji; unknown ones stay as [名字] */
+const XHS_EMOJI: Record<string, string> = {
+	微笑: "🙂", 害羞: "😊", 失望: "😞", 汗颜: "😓", 哇: "😮", 喝奶茶: "🧋", 自拍: "🤳", 偷笑: "🤭", 飞吻: "😘",
+	石化: "🗿", 笑哭: "😂", 赞: "👍", 暗中观察: "👀", 买爆: "🛍️", 大笑: "😄", 色色: "😍", 生气: "😠", 哭惹: "😭",
+	萌萌哒: "🥰", 斜眼: "😒", 可怜: "🥺", 鄙视: "😏", 皱眉: "😣", 抓狂: "😫", 派对: "🥳", 吧唧: "😋", 惊恐: "😱",
+	抠鼻: "🤏", 再见: "👋", 叹气: "😮‍💨", 睡觉: "😴", 得意: "😎", 吃瓜: "🍉", 扶墙: "🧱", 黑薯问号: "❓", 黄金薯: "🥔",
+	吐舌头: "😛", 扯脸: "😬", 加油: "💪", 捂脸: "🤦", 鼓掌: "👏", 合十: "🙏", 拥抱: "🤗", OK: "👌", 胜利: "✌️",
+	握手: "🤝", 拳头: "👊", 比心: "🫶", 玫瑰: "🌹", 爱心: "❤️", 心碎: "💔", 火: "🔥", 礼物: "🎁", 红包: "🧧",
+	星星: "⭐", 钱袋: "💰", 庆祝: "🎉", 蛋糕: "🎂", 咖啡: "☕", 太阳: "☀️", 月亮: "🌙", 晚安: "🌙", 早上好: "🌞",
+	哈哈: "😆", 酷: "😎", 疑问: "🤔", 思考: "🤔", 震惊: "😲", 委屈: "🥲", 打脸: "🤕", 哭: "😢", 开心: "😁",
+};
+export function xhsEmoji(t: string): string {
+	return t.replace(/\[([^\]\s]{1,6}?)R?\]/g, (m, k) => XHS_EMOJI[k] ?? `[${k}]`);
+}
+
 /** the post text: 「#农业[话题]#」 → 「#农业」 */
 function postBody(n: XhsNote): string {
-	return n.body
+	return xhsEmoji(n.body)
 		.replace(/#([^#\s[]+)\[话题\]#/g, "#$1")
-		.replace(/\[([^\]\s]{1,6})R\]/g, "[$1]") // emoji codes like [玫瑰R]
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
 }
 
 function commentText(c: XhsComment): string {
-	const t = c.text.replace(/\[([^\]\s]{1,6})R\]/g, "[$1]");
+	const t = xhsEmoji(c.text);
 	// a reply inside a thread that answers someone other than the thread starter
 	return c.top && c.quoteId && c.quoteId !== c.top && c.quoteUser ? `回复 **${c.quoteUser}**：${t}` : t;
 }
 
-export function xhsCommentsMarkdown(n: XhsNote): { md: string; count: number } {
+export function xhsCommentsMarkdown(n: XhsNote, author = ""): { md: string; count: number } {
 	const at = (s: string) => (s ? moment(s, ["YYYY-MM-DD HH:mm:ss", "YYYY-MM-DD HH:mm"]) : null);
+	const who = author.replace(/^\[\[|\]\]$/g, "").trim();
 	const msg = (c: XhsComment): RMsg => ({
-		name: [c.userLink ? `[${c.user.replace(/[[\]]/g, "")}](${c.userLink})` : c.user, c.ip].filter(Boolean).join(" · ") + (c.likes ? ` ♡${c.likes}` : ""),
-		isAuthor: false,
+		name: c.userLink ? `[${c.user.replace(/[[\]]/g, "")}](${c.userLink})` : c.user,
+		meta: [c.ip, c.likes ? `♡${c.likes}` : ""].filter(Boolean).join(" · "),
+		isAuthor: !!who && c.user === who,
 		at: at(c.time),
 		text: commentText(c),
 		images: [],
@@ -233,25 +249,32 @@ function upgrade(n: XhsNote): XhsNote {
  * Rebuild the comments and the info line of 小红书 notes from the hidden archive — after an update
  * changed the layout, without exporting again. Only the 「## 评论」 part and that one line change.
  */
-export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-links"): Promise<number> {
+export function xhsNoteId(p: FlowKitPlugin, f: TFile): string | null {
+	return String(fm(p.app, f)["链接"] ?? "").match(/xiaohongshu\.com\/(?:explore|discovery\/item)\/([0-9a-f]+)/)?.[1] ?? null;
+}
+
+/** one note: comments (with 作者 marked) and, when missing, the info line */
+export async function rerenderXhsNote(p: FlowKitPlugin, f: TFile): Promise<boolean> {
+	const id = xhsNoteId(p, f);
+	if (!id) return false;
+	const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
+	if (!raw?.comments) return false;
+	const note = upgrade(raw);
+	const c = xhsCommentsMarkdown(note, String(fm(p.app, f)["作者"] ?? ""));
+	await p.app.vault.process(f, (doc) => {
+		let d = placeComments(doc, c.md, c.count);
+		// the info line keeps its export time; older notes get one
+		if (!INFO_RE.test(d)) d = placeInfo(d, infoLine(note));
+		return d;
+	});
+	return true;
+}
+
+export async function rerenderXhsNotes(p: FlowKitPlugin, flag = "xhs-style-2"): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes(flag)) return 0;
 	let n = 0;
-	for (const f of p.app.vault.getMarkdownFiles()) {
-		const id = String(fm(p.app, f)["链接"] ?? "").match(/xiaohongshu\.com\/(?:explore|discovery\/item)\/([0-9a-f]+)/)?.[1];
-		if (!id) continue;
-		const raw = (await readArchive(p, `xhs-${id}`).catch(() => null)) as XhsNote | null;
-		if (!raw?.comments) continue;
-		const note = upgrade(raw);
-		const c = xhsCommentsMarkdown(note);
-		await p.app.vault.process(f, (doc) => {
-			let d = placeComments(doc, c.md, c.count);
-			// the info line keeps its export time; older notes get one
-			if (!INFO_RE.test(d)) d = placeInfo(d, infoLine(note));
-			return d;
-		});
-		n++;
-	}
+	for (const f of p.app.vault.getMarkdownFiles()) if (await rerenderXhsNote(p, f).catch(() => false)) n++;
 	(s.done ??= []).push(flag);
 	await p.saveSettings();
 	return n;
@@ -269,10 +292,10 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 	const res: XhsImportResult = { created: [], updated: [], comments: 0, short: 0 };
 	for (const n of notes) {
 		await archive(p, n).catch(() => n);
-		const c = xhsCommentsMarkdown(n);
 		res.comments += n.comments.length;
 		if (n.commentTotal != null && n.commentTotal > n.comments.length) res.short += n.commentTotal - n.comments.length;
 		const existing = findNote(p, n);
+		const c = xhsCommentsMarkdown(n, existing ? String(fm(p.app, existing)["作者"] ?? "") : "");
 		if (existing) {
 			await p.app.vault.process(existing, (doc) => placeInfo(placeComments(doc, c.md, c.count), infoLine(n)));
 			res.updated.push(existing);
@@ -283,6 +306,7 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 			"---",
 			...(date?.isValid() ? [`日期: "${date.format("YYYY-MM-DD")}"`] : []),
 			...(n.link ? [`链接: "${n.link}"`] : []),
+			"作者:",
 			"---",
 		].join("\n");
 		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${postBody(n)}`, c.md, c.count);

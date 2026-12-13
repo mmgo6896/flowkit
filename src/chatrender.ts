@@ -17,6 +17,8 @@ export interface RMsg {
 	text: string;
 	images: string[];
 	kids: RMsg[];
+	/** shown quietly before the time, e.g. the IP location 「广西」 */
+	meta?: string;
 }
 
 export interface RenderOptions {
@@ -66,7 +68,8 @@ function card(burst: RMsg[], depth: number, showName: boolean, timeInTitle: bool
 		title.push(`**${first.name}**`);
 		if (first.isAuthor) title.push("`作者`");
 	}
-	if (timeInTitle && first.at) title.push(`*${hm(first.at)}*`);
+	const when = [first.meta, timeInTitle && first.at ? hm(first.at) : ""].filter(Boolean).join(" · ");
+	if (when) title.push(`*${when}*`);
 	const kind = !showName && !timeInTitle ? "[!chat|solo]" : "[!chat]";
 	const out = [`${"> ".repeat(depth)}${kind} ${title.join(" ")}`.trimEnd()];
 

@@ -679,3 +679,25 @@ textarea.fk-scratch-editor { width: 100%; min-height: 52vh; resize: vertical; bo
 .fk-hb-table th:first-child, .fk-hb-table td:first-child { text-align: left; }
 .fk-hb-table td.is-met { color: var(--fk-accent); }
 .fk-hb-table td.is-low { color: var(--text-muted); }
+
+/* comment threads: a name that links to a profile reads as a name, not a link */
+.callout[data-callout="chat"] .callout-title-inner a.external-link {
+	color: inherit;
+	text-decoration: none;
+	background-image: none;
+	padding-right: 0;
+}
+.callout[data-callout="chat"] .callout-title-inner a.external-link:hover { text-decoration: underline; }
+.callout[data-callout="chat"] .callout-title-inner strong:has(+ code) a.external-link { color: var(--text-accent); }
+
+/* 「## 评论 · 9」: a quiet section divider, not a big heading */
+.markdown-rendered h2[data-heading^="评论 ·"] {
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+	color: var(--text-muted);
+	letter-spacing: 0.04em;
+	border-top: 1px solid var(--background-modifier-border);
+	padding-top: 1.1em;
+	margin: 2.2em 0 1.2em;
+}
+.callout[data-callout="chat"] .callout-title-inner a.external-link::after { display: none !important; }

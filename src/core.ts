@@ -313,6 +313,23 @@ export async function leadingLine(p: FlowKitPlugin): Promise<number> {
 	return n;
 }
 
+/** 「## 评论 9」 written by older versions → 「## 评论 · 9」 (styled as a quiet divider) */
+export async function commentHeadings(p: FlowKitPlugin): Promise<number> {
+	const s = p.settings;
+	if ((s.done ?? []).includes("comment-headings")) return 0;
+	let n = 0;
+	for (const f of p.app.vault.getMarkdownFiles()) {
+		if (!fm(p.app, f)["链接"]) continue;
+		const t = await p.app.vault.cachedRead(f);
+		if (!/^## 评论 \d+[ \t]*$/m.test(t)) continue;
+		await p.app.vault.process(f, (x) => x.replace(/^## 评论 (\d+)[ \t]*$/m, "## 评论 · $1"));
+		n++;
+	}
+	(s.done ??= []).push("comment-headings");
+	await p.saveSettings();
+	return n;
+}
+
 export async function tidyAreaPages(p: FlowKitPlugin): Promise<number> {
 	const s = p.settings;
 	if ((s.done ?? []).includes("tidy-area-pages")) return 0;

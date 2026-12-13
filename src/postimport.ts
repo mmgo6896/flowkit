@@ -227,7 +227,7 @@ export function placeComments(doc: string, md: string, count: number): string {
 	const m = doc.match(COMMENTS_HEAD);
 	const head = doc.slice(0, m ? m.index! : doc.length).replace(/\s+$/, "");
 	if (!md) return `${head}\n`;
-	return `${head}\n\n## 评论 ${count}\n\n${md.trim()}\n`;
+	return `${head}\n\n## 评论 · ${count}\n\n${md.trim()}\n`;
 }
 
 /* ---------- notes ---------- */
