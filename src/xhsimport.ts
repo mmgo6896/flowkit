@@ -8,7 +8,7 @@ import { readArchive, writeArchive } from "./chatimport";
 import { attachmentDir, mapLimit, saveImage } from "./localimages";
 import { sourcePages } from "./sources";
 import { areaOfSource, folderForMaterial } from "./areafolders";
-import { asArray } from "./utils";
+import { asArray, isBloggerPage } from "./utils";
 
 /** who wrote a note: its 来源 link (or 作者, written by older versions) */
 export function authorOfNote(p: FlowKitPlugin, f: TFile): string {
@@ -17,16 +17,57 @@ export function authorOfNote(p: FlowKitPlugin, f: TFile): string {
 	return src || String(front["作者"] ?? "").trim();
 }
 
-/**
- * Where a new note goes: next to that blogger's other notes when they have a page in 博主/
- * (生意/达人MO/), otherwise 笔记/ to be sorted.
- */
+/** Prefer the original author. Never use commenter names or commenter IDs. */
+export async function resolveXhsSource(p: FlowKitPlugin, detail: XhsDetail | undefined, rows: XhsNote["rows"] = []): Promise<string> {
+	const names = new Set<string>(), ids = new Set<string>(), accounts = new Set<string>();
+	const add = (set: Set<string>, value?: string) => {
+		if (value?.trim()) set.add(value.trim());
+	};
+	const profileId = (link?: string) => link?.match(/^https?:\/\/(?:www\.)?xiaohongshu\.com\/user\/profile\/([\w-]+)(?=[/?#)\s]|$)/i)?.[1];
+	add(names, detail?.author);
+	add(ids, detail?.authorId);
+	add(ids, profileId(detail?.authorLink));
+	add(accounts, detail?.redId);
+	for (const row of rows) {
+		add(names, row.博主昵称);
+		add(names, row.笔记作者昵称);
+		add(ids, row.博主ID);
+		add(ids, row.笔记作者ID);
+		add(ids, profileId(row.博主链接));
+		add(ids, profileId(row.笔记作者链接));
+		add(accounts, row.博主小红书号);
+	}
+	if ([names, ids, accounts].some(set => set.size > 1)) return "";
+	if (names.size) {
+		const name = [...names][0];
+		return /[\x00-\x1f\\/"[\]#|^]/.test(name) || name === "." || name === ".." ? "" : name;
+	}
+	if (!ids.size && !accounts.size) return "";
+	const hits = new Set<string>();
+	for (const page of sourcePages(p).filter(isBloggerPage)) {
+		const text = await p.app.vault.cachedRead(page).catch(() => "");
+		const link = text.match(/^> \[!blogger\][+-]?[^\n]*?\((https?:\/\/[^\s)]+)/mi)?.[1];
+		const account = text.match(/^> 小红书号[：: \t]+([\w-]+)/m)?.[1];
+		if (ids.has(profileId(link) ?? "") || accounts.has(account ?? "")) hits.add(page.basename);
+	}
+	return hits.size === 1 ? [...hits][0] : "";
+}
+
+async function fillSource(p: FlowKitPlugin, file: TFile, name: string) {
+	if (!name || authorOfNote(p, file)) return;
+	await p.app.fileManager.processFrontMatter(file, front => {
+		if (!asArray(front["来源"]).some(s => s.trim()) && !String(front["作者"] ?? "").trim())
+			front["来源"] = ["[[" + name + "]]"];
+	});
+}
+
 function folderFor(p: FlowKitPlugin, author: string): string {
 	const page = author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(author)) : null;
 	if (page) {
 		const area = areaOfSource(p, page.basename);
 		if (area) return folderForMaterial(p, area, page.basename);
 	}
+	if (p.settings.layout === "area-folders" && p.app.vault.getFolderByPath("资源")) return "资源";
 	return p.settings.dirs.note || "笔记";
 }
 
@@ -175,13 +216,13 @@ function toDetail(r: Record<string, string>): XhsDetail | null {
 export function parseXhsDetails(text: string): XhsDetail[] | null {
 	const t = text.replace(/^\uFEFF/, "");
 	const firstLine = t.split(/\r?\n/, 1)[0];
-	if (firstLine.includes(",") && firstLine.includes("笔记ID") && firstLine.includes("博主昵称") && !firstLine.includes("评论ID")) {
+	if (firstLine.includes(",") && firstLine.includes("笔记ID") && /(博主昵称|博主ID|博主链接|小红书号)/.test(firstLine) && !firstLine.includes("评论ID")) {
 		const rows = parseCsv(t);
 		const head = rows[0].map((h) => h.trim());
 		return rows.slice(1).map((r) => toDetail(Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""])))).filter((d): d is XhsDetail => !!d);
 	}
 	// 「笔记ID：…」 lines; a value may run over several lines (笔记内容, 博主简介)
-	if (!/^\s*笔记ID[：:]/m.test(t) || !/博主昵称[：:]/.test(t)) return null;
+	if (!/^\s*笔记ID[：:]/m.test(t) || !/(博主昵称|博主ID|博主链接|小红书号)[：:]/.test(t)) return null;
 	const out: XhsDetail[] = [];
 	let cur: Record<string, string> = {};
 	let key = "";
@@ -541,9 +582,10 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 		res.comments += n0.comments.length;
 		if (n0.commentTotal != null && n0.commentTotal > n0.comments.length) res.short += n0.commentTotal - n0.comments.length;
 		const existing = findNote(p, n);
-		const author = (existing ? authorOfNote(p, existing) : "") || n.detail?.author || "";
+		const author = (existing ? authorOfNote(p, existing) : "") || await resolveXhsSource(p, n.detail, n.rows);
 		const c = xhsCommentsMarkdown(n, author);
 		if (existing) {
+			await fillSource(p, existing, author);
 			await p.app.vault.process(existing, (doc) => placeInfo(placeComments(doc, c.md, c.count), infoLine(n)));
 			res.updated.push(existing);
 			continue;
@@ -611,15 +653,18 @@ export interface XhsDetailResult {
 export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): Promise<XhsDetailResult> {
 	const tz = p.settings.chatTz ?? 480;
 	const res: XhsDetailResult = { created: [], updated: [], pictures: 0, failed: 0 };
-	for (const d of details) {
+	for (const input of details) {
+		const d = { ...input };
 		const old = (await readArchive(p, `xhs-${d.id}`).catch(() => null)) as XhsNote | null;
 		const base: XhsNote = old
 			? upgrade(old)
 			: { id: d.id, title: d.title, body: d.body, link: d.link, time: "", likes: null, commentTotal: null, topics: [], comments: [], rows: [] };
+		const originalName = d.author;
+		d.author = await resolveXhsSource(p, d, base.rows);
 		const n: XhsNote = { ...base, title: base.title || d.title, body: d.body || base.body, link: base.link || d.link, detail: d };
 		await writeArchive(p, `xhs-${d.id}`, JSON.stringify(n)).catch(() => {});
 		// a followed blogger's page shows their latest profile card
-		const page = d.author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(d.author)) : null;
+		const page = originalName && d.author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(d.author)) : null;
 		if (page) {
 			const card = authorCard(d).replace(/^> \[!blogger\]- /, "> [!blogger]+ ");
 			await p.app.vault.process(page, (doc) => (CARD_RE.test(doc) ? doc.replace(CARD_RE, `${card}\n`) : `${card}\n\n${doc.replace(/^\n+/, "")}`));
@@ -629,7 +674,7 @@ export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): 
 		res.failed += pics.failed;
 		const existing = findNote(p, n);
 		if (existing) {
-			if (!authorOfNote(p, existing) && d.author) await p.app.fileManager.processFrontMatter(existing, (f) => (f["来源"] = [`[[${d.author}]]`]));
+			await fillSource(p, existing, d.author);
 			const c = xhsCommentsMarkdown(n, authorOfNote(p, existing) || d.author);
 			await p.app.vault.process(existing, (doc) => {
 				let x = placeInfo(doc, infoLine(n, tz));

@@ -433,7 +433,7 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
 		this.addCommand({ id: "pin-top-design", name: "把当前笔记加入顶层设计", callback: () => { const f = this.app.workspace.getActiveFile(); if (f) void pinToTopDesign(this, f); else new Notice("先打开一篇笔记"); } });
-		this.addCommand({ id: "source-folders", name: "每个来源一个文件夹（来源页和资料放一起）", callback: () => new SourceFoldersModal(this).open() });
+		this.addCommand({ id: "source-folders", name: "按领域整理资料（保留独立博主页）", callback: () => new SourceFoldersModal(this).open() });
 		this.addCommand({ id: "repair-layout", name: "收拾残留（模板副本、调试文件夹、Inbox）", callback: () => new RepairModal(this).open() });
 		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
 		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });

@@ -2,12 +2,12 @@ import { attachmentDir } from "./localimages";
 import { Modal, Notice, normalizePath, Setting, TFile, TFolder } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { areaNames, filesOfKind } from "./core";
-import { isSourcePage, sourcePageContent } from "./sources";
-import { asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
+import { isSourcePage, ensureSource } from "./sources";
+import { BLOGGER_DIR, asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
 
 /**
  * Layout: every area is a folder holding its page and everything collected about it.
- *   领域/投资/投资.md · 领域/投资/Mistery.md · 领域/投资/Mistery · 11-28….md
+ *   投资/投资总览.md · 投资/11-28….md · 博主/Mistery.md
  * Material that has no area yet goes to 笔记/ (write first, sort later).
  */
 
@@ -73,10 +73,9 @@ export function areaOfFile(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames
 	return null;
 }
 
-/** folder for new material: the source's folder inside the area (投资/Mistery), the area's folder, or 笔记 */
-export function folderForMaterial(p: FlowKitPlugin, area: string | null, source?: string | null): string {
-	if (!area) return p.settings.dirs.note;
-	return source ? normalizePath(`${areaDir(p, area)}/${source}`) : areaDir(p, area);
+/** 来源 is metadata. A blogger may publish in multiple areas. */
+export function folderForMaterial(p: FlowKitPlugin, area: string | null, _source?: string | null): string {
+	return area ? areaDir(p, area) : p.settings.dirs.note;
 }
 
 /** "Mistery · 11-28付费订阅禁言群" → "11-28付费订阅禁言群" once it sits in the Mistery folder */
@@ -92,7 +91,7 @@ export function sourceOf(p: FlowKitPlugin, f: TFile): string | null {
 	return v ? linkName(String(v)) : null;
 }
 
-/* ---------- one person, one folder ---------- */
+/* ---------- organize articles by area ---------- */
 
 export interface SourceMove {
 	file: TFile;
@@ -117,15 +116,11 @@ export function planSourceFolders(p: FlowKitPlugin): SourceMove[] {
 	};
 	for (const f of p.app.vault.getMarkdownFiles()) {
 		if (f.path.startsWith(`${tool}/`) || isExcluded(s, f.path)) continue;
-		if (isSourcePage(p, f)) {
-			const area = areaFor(f.basename);
-			if (area) add(f, folderForMaterial(p, area, f.basename), f.basename, "来源页");
-			continue;
-		}
+		if (isSourcePage(p, f)) continue;
 		if (fileKind(p.app, s, f) !== "Info") continue;
 		const src = sourceOf(p, f);
 		if (!src) continue;
-		const area = areaFor(src) ?? areaOfPath(p, f.path, areas);
+		const area = areaOfPath(p, f.path, areas) ?? areaIn(p, fm(p.app, f)["关联"], areas) ?? areaIn(p, fm(p.app, f)["关联领域"], areas) ?? areaFor(src);
 		if (!area) continue;
 		add(f, folderForMaterial(p, area, src), stripSourcePrefix(f.basename, src), `${src} 的资料`);
 	}
@@ -144,14 +139,7 @@ export function missingSources(p: FlowKitPlugin, moves: SourceMove[]): string[] 
 }
 
 export async function runSourceFolders(p: FlowKitPlugin, moves: SourceMove[]): Promise<number> {
-	// recreate missing source pages first, straight into their folder
-	for (const name of missingSources(p, moves)) {
-		const m = moves.find((x) => sourceOf(p, x.file) === name);
-		if (!m) continue;
-		await ensureFolder(p.app, m.to);
-		const path = normalizePath(`${m.to}/${name}.md`);
-		if (!p.app.vault.getAbstractFileByPath(path)) await p.app.vault.create(path, sourcePageContent(p, name, "", path));
-	}
+	for (const name of missingSources(p, moves)) await ensureSource(p, name);
 	for (const m of moves) {
 		await ensureFolder(p.app, m.to);
 		const target = normalizePath(`${m.to}/${m.name}.${m.file.extension}`);
@@ -169,7 +157,7 @@ export class SourceFoldersModal extends Modal {
 	}
 	onOpen() {
 		const { contentEl } = this;
-		this.titleEl.setText("每个来源一个文件夹");
+		this.titleEl.setText("按领域整理资料");
 		const moves = planSourceFolders(this.p);
 		if (!moves.length) {
 			contentEl.createEl("p", { text: "没有要移动的文件。" });
@@ -177,12 +165,11 @@ export class SourceFoldersModal extends Modal {
 		}
 		contentEl.createEl("p", {
 			cls: "setting-item-description",
-			text: "每个人的来源页和他的资料放进同一个文件夹（如「投资/Mistery/」），文件名去掉开头的人名。链接会自动更新。",
+			text: "资料放在各自领域的根目录，博主页单独保留。整理时去掉文件名开头的来源前缀，预览如下。",
 		});
 		const ul = contentEl.createEl("ul");
 		for (const name of missingSources(this.p, moves)) {
-			const m = moves.find((x) => sourceOf(this.p, x.file) === name);
-			if (m) ul.createEl("li", { text: `新建来源页：${m.to}/${name}.md（原来的不见了）` });
+			ul.createEl("li", { text: `新建来源页：${this.p.settings.layout === "area-folders" ? BLOGGER_DIR : this.p.settings.dirs.info}/${name}.md` });
 		}
 		for (const m of moves) ul.createEl("li", { text: `${m.file.path} → ${m.to}/${m.name}.${m.file.extension}` });
 		new Setting(contentEl)
@@ -268,7 +255,7 @@ export function planAreaFolders(p: FlowKitPlugin): { moves: AreaMove[]; leftover
 			continue;
 		}
 		const area = areaOfFile(p, f, areas);
-		push({ file: f, to: area ? to(area) : s.dirs.note, why: area ? (isSourcePage(p, f) ? "来源页" : "资料") : "还没归领域，先放笔记" });
+		push({ file: f, to: isSourcePage(p, f) ? BLOGGER_DIR : area ? to(area) : s.dirs.note, why: isSourcePage(p, f) ? "来源页" : area ? "资料" : "还没归领域，先放笔记" });
 	}
 	if (!areas.size) leftovers.push("库里还没有领域页，资料都会先放进「笔记」");
 	return { moves, leftovers };
@@ -375,7 +362,7 @@ export function planRepair(p: FlowKitPlugin): RepairItem[] {
 		if (kind !== "Info" && !isSourcePage(p, f)) continue;
 		const area = areaOfFile(p, f, areas);
 		const src = isSourcePage(p, f) ? f.basename : sourceOf(p, f);
-		out.push({ file: f, action: "move", to: folderForMaterial(p, area, src), why: isSourcePage(p, f) ? "来源页" : "资料" });
+		out.push({ file: f, action: "move", to: isSourcePage(p, f) ? BLOGGER_DIR : folderForMaterial(p, area, src), why: isSourcePage(p, f) ? "来源页" : "资料" });
 	}
 	// Remotely Save debug export and an empty inbox
 	const dbg = p.app.vault.getAbstractFileByPath("_debug_remotely_save");
