@@ -1,0 +1,54 @@
+/*
+  05 原版暖米色与深色背景
+  保留 FlowKit 2.26.1 的统一底色。浅色用暖米色，深色用蓝灰色。
+  在「设置 → 外观 → CSS 代码片段」中开关。关闭后由当前主题决定背景。
+  使用时请关闭其他统一背景的片段，例如「02 界面配色与阅读纸纹」。
+  只调整背景，不改变字体、行距和评论排版。
+*/
+/* 正文、左右侧栏、当前标签页、顶部标题栏：统一一个背景色（不需要 Style Settings）
+   想换颜色：改下面两行的色号即可 */
+body {
+  --personal-background-light: #fbf8f2; /* 浅色模式：Aino 暖米色 */
+  --personal-background-dark: #1c232b;  /* 深色模式 */
+}
+
+body.theme-light {
+  --background-secondary: var(--personal-background-light) !important;
+  --aino-surface-panel: var(--personal-background-light);
+}
+body.theme-dark {
+  --background-secondary: var(--personal-background-dark) !important;
+  --aino-surface-panel: var(--personal-background-dark);
+}
+body {
+  --tab-background-active: var(--background-secondary);
+}
+
+/* 左右侧栏 */
+.workspace-split.mod-left-split .workspace-leaf-content,
+.workspace-split.mod-right-split .workspace-leaf-content {
+  background-color: var(--background-secondary) !important;
+}
+
+/* 正文 */
+.workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] {
+  --background-primary: var(--background-secondary);
+}
+.workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .markdown-reading-view,
+.workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .markdown-preview-view,
+.workspace-split.mod-root .workspace-leaf-content[data-type="markdown"] .markdown-source-view {
+  background-color: var(--background-secondary) !important;
+}
+
+/* 当前标签页和顶部标题栏（返回箭头、路径那一行） */
+.workspace-tab-header.is-active,
+.workspace-tab-header.is-active .workspace-tab-header-inner,
+.workspace-split.mod-root .view-header,
+.workspace-split.mod-root .view-header-title-container {
+  background-color: var(--background-secondary) !important;
+}
+/* 标签页两侧的小圆角也跟着变 */
+.workspace-tab-header.is-active::before,
+.workspace-tab-header.is-active::after {
+  box-shadow: inset 0 0 0 var(--tab-curve) var(--background-secondary) !important;
+}
