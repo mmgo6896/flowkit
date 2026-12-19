@@ -7,6 +7,7 @@ import { placeComments } from "./postimport";
 import { readArchive, writeArchive } from "./chatimport";
 import { attachmentDir, mapLimit, saveImage } from "./localimages";
 import { sourcePages } from "./sources";
+import { libraryMode } from "./utils";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { asArray, isBloggerPage } from "./utils";
 
@@ -61,7 +62,8 @@ async function fillSource(p: FlowKitPlugin, file: TFile, name: string) {
 	});
 }
 
-function folderFor(p: FlowKitPlugin, author: string): string {
+function folderFor(p: FlowKitPlugin, author: string, selected?: string): string {
+	if (libraryMode(p.settings)) return folderForMaterial(p, selected ?? null);
 	const page = author ? sourcePages(p).find((f) => f.basename === sanitizeFileName(author)) : null;
 	if (page) {
 		const area = areaOfSource(p, page.basename);
@@ -575,7 +577,7 @@ export interface XhsImportResult {
 	short: number;
 }
 
-export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<XhsImportResult> {
+export async function importXhs(p: FlowKitPlugin, notes: XhsNote[], selected?: string): Promise<XhsImportResult> {
 	const res: XhsImportResult = { created: [], updated: [], comments: 0, short: 0 };
 	for (const n0 of notes) {
 		const n = await archive(p, n0).catch(() => n0);
@@ -599,7 +601,7 @@ export async function importXhs(p: FlowKitPlugin, notes: XhsNote[]): Promise<Xhs
 			"---",
 		].join("\n");
 		const doc = placeComments(`${yaml}\n${infoLine(n)}\n\n${n.detail?.author ? `${authorCard(n.detail)}\n\n` : ""}${postBody(n)}`, c.md, c.count);
-		const folder = folderFor(p, author);
+		const folder = folderFor(p, author, selected);
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
 		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));
@@ -650,7 +652,7 @@ export interface XhsDetailResult {
 }
 
 /** import 笔记数据: author, pictures, counts and the 博主 card, into the same note as the comments */
-export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): Promise<XhsDetailResult> {
+export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[], selected?: string): Promise<XhsDetailResult> {
 	const tz = p.settings.chatTz ?? 480;
 	const res: XhsDetailResult = { created: [], updated: [], pictures: 0, failed: 0 };
 	for (const input of details) {
@@ -693,7 +695,7 @@ export async function importXhsDetails(p: FlowKitPlugin, details: XhsDetail[]): 
 			const c = xhsCommentsMarkdown(n, d.author);
 			doc = placeComments(doc, c.md, c.count);
 		}
-		const folder = folderFor(p, d.author);
+		const folder = folderFor(p, d.author, selected);
 		await ensureFolder(p.app, folder);
 		const title = sanitizeFileName(n.title || `小红书 ${n.id}`).slice(0, 80);
 		res.created.push(await writeFile(p.app, await uniquePath(p.app, folder, title), doc));

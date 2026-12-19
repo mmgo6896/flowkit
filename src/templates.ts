@@ -1,4 +1,5 @@
 import type { FlowKitSettings, ObjectKind } from "./settings";
+import { libraryMode } from "./utils";
 import { kindValue } from "./settings";
 
 /* ---------- object templates ---------- */
@@ -81,6 +82,15 @@ export const SPLIT_VIEWS = [
 ];
 
 export function areaBase(settings: FlowKitSettings): string[] {
+	if (libraryMode(settings)) return [
+		"```base", "filters:", "  and:", '    - file.ext == "md"', '    - file.path != this.file.path',
+		'    - or:', '        - file.inFolder(this.file.folder)', ...["关联领域","关联"].map(key => '        - list(note["'+key+'"]).contains(this.file.asLink())'),
+		"views:", ...["全部内容","按来源","最近更新"].flatMap(name => [
+			"  - type: table", "    name: " + name,
+			...(name === "按来源" ? ["    groupBy:", "      property: 来源", "      direction: ASC"] : []),
+			"    order:","      - file.name","      - 来源","      - 日期","    sort:","      - property: " + (name === "最近更新" ? "file.mtime" : "日期"),"        direction: DESC"
+		]), "```"
+	];
 	return [
 		"```base",
 		"filters:",
@@ -192,12 +202,12 @@ export function defaultObjectTemplate(settings: FlowKitSettings, kind: ObjectKin
 		case "Area":
 			return [
 				// areas at the vault root are known by their folder: no properties
-				...(settings.layout === "area-folders" && settings.dirs.area === "" ? [""] : [...front(settings, kind, []), ""]),
+				...(libraryMode(settings) || settings.layout === "area-folders" && settings.dirs.area === "" ? [""] : [...front(settings, kind, []), ""]),
 				...areaBase(settings),
 			].join("\n");
 		case "Info":
 			return [
-				...front(settings, kind, ["来源:", "关联:", "创建日期: \"{{date}}\""]),
+				...libraryMode(settings) ? ["---","来源: []",'日期: "{{date}}"',"链接:","---"] : front(settings, kind, ["来源:", "关联:", "创建日期: \"{{date}}\""]),
 				"",
 				"",
 			].join("\n");

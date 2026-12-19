@@ -1,7 +1,7 @@
 import { Notice, TFile, normalizePath } from "obsidian";
 import type FlowKitPlugin from "./main";
 import { bloggerPageContent } from "./sources";
-import { BLOGGER_DIR, asArray, ensureFolder, fm, isBloggerPage, isExcluded, isSourceByPlace, sanitizeFileName } from "./utils";
+import { centralHome, BLOGGER_DIR, asArray, ensureFolder, fm, isBloggerPage, isExcluded, isSourceByPlace, sanitizeFileName } from "./utils";
 import { readArchive } from "./chatimport";
 import { authorCard, authorOfNote, rerenderXhsNote, xhsNoteId, type XhsNote } from "./xhsimport";
 
@@ -53,6 +53,7 @@ export async function followBlogger(p: FlowKitPlugin, name: string): Promise<TFi
 
 /** 博主/博主.md: everyone at a glance — 平台, 可信度, 定位, when you last touched their page */
 export async function ensureBloggerIndex(p: FlowKitPlugin): Promise<void> {
+	if (centralHome(p.settings)) return;
 	const path = `${BLOGGER_DIR}/${BLOGGER_DIR}总览.md`;
 	if (p.app.vault.getAbstractFileByPath(path) || p.app.vault.getAbstractFileByPath(`${BLOGGER_DIR}/${BLOGGER_DIR}.md`)) return;
 	await ensureFolder(p.app, BLOGGER_DIR);

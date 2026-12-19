@@ -1,6 +1,7 @@
 import { isRemote, mapLimit, saveImage } from "./localimages";
 import { kindValue } from "./settings";
-import { areaOfSource, folderForMaterial } from "./areafolders";
+import { libraryMode } from "./utils";
+import { selectCategory, areaOfSource, folderForMaterial } from "./areafolders";
 import { areaNames, datedName } from "./core";
 import { App, Modal, Notice, Setting, TFile, TFolder } from "obsidian";
 import { moment, Moment } from "./moment";
@@ -386,7 +387,7 @@ async function mergeArchive(p: FlowKitPlugin, t: ChatThread): Promise<void> {
 	if (legacy instanceof TFile) await p.app.fileManager.trashFile(legacy);
 }
 
-export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Promise<TFile[]> {
+export async function importThreads(p: FlowKitPlugin, threads: ChatThread[], selected?: string): Promise<TFile[]> {
 	const files: TFile[] = [];
 	for (const t of threads) {
 		await mergeArchive(p, t);
@@ -406,11 +407,11 @@ export async function importThreads(p: FlowKitPlugin, threads: ChatThread[]): Pr
 			files.push(existing);
 			continue;
 		}
-		const rel = relatedFor(p, author);
-		const area = rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
+		const rel = libraryMode(p.settings) ? [] : relatedFor(p, author);
+		const area = libraryMode(p.settings) ? (selected ?? null) : rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
 		const folder = p.settings.layout === "area-folders" ? folderForMaterial(p, area, author) : p.settings.dirs.info;
 		// inside an area folder the place says what it is and where it belongs: no 类型 / 关联
-		const placed = p.settings.layout === "area-folders" && !!area;
+		const placed = p.settings.layout === "area-folders" && (!!area || libraryMode(p.settings));
 		const yaml = [
 			"---",
 			...(placed ? [] : [`${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, "Info")}`]),
@@ -461,6 +462,8 @@ export class ChatImportModal extends Modal {
 			cls: "setting-item-description",
 			text: "把开发者工具里复制的响应粘贴进来，或选择保存好的 .json 文件。可以一次放多段（同一个帖子的多页），会自动合并去重；同一个帖子再次导入只更新「原文」。",
 		});
+		let selected: string | undefined;
+		selectCategory(this.plugin, contentEl, undefined, value => selected = value);
 		const ta = contentEl.createEl("textarea", { cls: "fk-import-text", attr: { rows: "8", placeholder: '{ "post": …, "replies": [ … ] }' } });
 		ta.addEventListener("input", () => (this.text = ta.value));
 		const file = contentEl.createEl("input", { attr: { type: "file", accept: ".json,.txt,.csv,application/json,text/csv", multiple: "" } });
@@ -490,7 +493,7 @@ export class ChatImportModal extends Modal {
 				.onClick(async () => {
 					const xhs = parseXhsCsv(this.text);
 					if (xhs?.length) {
-						const r = await importXhs(this.plugin, xhs);
+						const r = await importXhs(this.plugin, xhs, selected);
 						new Notice(xhsSummary(r), 10000);
 						this.close();
 						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
@@ -499,7 +502,7 @@ export class ChatImportModal extends Modal {
 					}
 					const details = parseXhsDetails(this.text);
 					if (details?.length) {
-						const r = await importXhsDetails(this.plugin, details);
+						const r = await importXhsDetails(this.plugin, details, selected);
 						new Notice(xhsDetailSummary(r), 10000);
 						this.close();
 						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
@@ -508,7 +511,7 @@ export class ChatImportModal extends Modal {
 					}
 					const posts = parsePostExport(this.text, this.plugin.settings.chatTz ?? 480);
 					if (posts?.length) {
-						const r = await importPosts(this.plugin, posts);
+						const r = await importPosts(this.plugin, posts, selected);
 						new Notice(postSummary(r), 10000);
 						this.close();
 						const open = r.created[r.created.length - 1] ?? r.updated[r.updated.length - 1];
@@ -520,7 +523,7 @@ export class ChatImportModal extends Modal {
 						new Notice("没认出聊天内容：请确认复制的是含有 post 和 replies 的那个响应");
 						return;
 					}
-					const files = await importThreads(this.plugin, threads);
+					const files = await importThreads(this.plugin, threads, selected);
 					new Notice(importSummary(threads), 10000);
 					this.close();
 					if (files[0]) await this.app.workspace.getLeaf(false).openFile(files[0]);

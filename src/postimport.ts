@@ -2,6 +2,7 @@ import { App, TFile, normalizePath } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { kindValue } from "./settings";
+import { libraryMode } from "./utils";
 import { areaOfSource, folderForMaterial } from "./areafolders";
 import { ensureSource } from "./sources";
 import { asArray, ensureFolder, fm, sanitizeFileName, uniquePath, writeFile } from "./utils";
@@ -292,7 +293,7 @@ async function archivePost(p: FlowKitPlugin, post: PostExport): Promise<void> {
 	await writeArchive(p, key, JSON.stringify(data));
 }
 
-export async function importPosts(p: FlowKitPlugin, posts: PostExport[]): Promise<PostImportResult> {
+export async function importPosts(p: FlowKitPlugin, posts: PostExport[], selected?: string): Promise<PostImportResult> {
 	const tz = p.settings.chatTz ?? 480;
 	const res: PostImportResult = { created: [], updated: [], failedImages: 0 };
 	// oldest first, so the newest note is the one opened afterwards
@@ -330,10 +331,10 @@ export async function importPosts(p: FlowKitPlugin, posts: PostExport[]): Promis
 		res.failedImages += a.failed;
 		const author = post.author;
 		await ensureSource(p, author);
-		const rel = relatedFor(p, author);
-		const area = rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
+		const rel = libraryMode(p.settings) ? [] : relatedFor(p, author);
+		const area = libraryMode(p.settings) ? (selected ?? null) : rel.map((r) => r.replace(/^\[\[|\]\]$/g, "").split("|")[0]).find((n) => areaNames(p).includes(n)) ?? areaOfSource(p, author);
 		const folder = p.settings.layout === "area-folders" ? folderForMaterial(p, area, author) : p.settings.dirs.info;
-		const placed = p.settings.layout === "area-folders" && !!area;
+		const placed = p.settings.layout === "area-folders" && (!!area || libraryMode(p.settings));
 		const yaml = [
 			"---",
 			...(placed ? [] : [`${p.settings.typeProperty}:`, `  - ${kindValue(p.settings, "Info")}`]),

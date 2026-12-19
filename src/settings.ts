@@ -318,3 +318,30 @@ export function kindValue(s: { typeProperty: string }, kind: string): string {
 export function kindFromValue(v: unknown): string | null {
 	return KIND_FROM_VALUE[String(v ?? "").trim()] ?? null;
 }
+
+// Repair stale pre-migration preferences only for a vault with the new root indexes.
+export async function restoreLibrary(s: FlowKitSettings, exists: (path: string) => Promise<boolean>): Promise<boolean> {
+	if (s.layout !== "area-folders") return false;
+	const central = await exists("主页/其他总览.base") && await exists("主页/投资总览.base") && await exists("主页/资源总览.base");
+	if (central && s.dirs.note === "其他" && !s.dirs.area && s.dirs.info === "其他") {
+		if (s.dirs.home === "主页") return false;
+		s.dirs.home = "主页";
+		return true;
+	}
+	if (!["笔记","思考"].includes(s.dirs.note)) return false;
+	if (central) s.dirs.home = "主页";
+	else
+	for (const path of ["其他/其他总览.md","投资/投资总览.md","资源/资源总览.md"]) if (!await exists(path)) return false;
+	Object.assign(s.dirs, { area: "", info: "其他", note: "其他", log: "其他/Log" });
+	s.capture.dailyFolder = "其他";
+	for (const group of s.routing.groups) if (group.kind === "Info") {
+		group.defaultFolder = "其他";
+		for (const k of Object.keys(group.routes)) group.routes[k] = "其他";
+	}
+	s.startupOpen = "report";
+	s.startupPath = "";
+	s.features.reports = true;
+	s.report.defaultTab = "overview";
+	if (s.report.tabs.length && !s.report.tabs.includes("overview")) s.report.tabs.unshift("overview");
+	return true;
+}

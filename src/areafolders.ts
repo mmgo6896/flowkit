@@ -3,7 +3,7 @@ import { Modal, Notice, normalizePath, Setting, TFile, TFolder } from "obsidian"
 import type FlowKitPlugin from "./main";
 import { areaNames, filesOfKind } from "./core";
 import { isSourcePage, ensureSource } from "./sources";
-import { BLOGGER_DIR, asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
+import { libraryMode, BLOGGER_DIR, asArray, ensureFolder, fileKind, fm, isExcluded, uniquePath } from "./utils";
 
 /**
  * Layout: every area is a folder holding its page and everything collected about it.
@@ -55,6 +55,7 @@ export function areaOfSource(p: FlowKitPlugin, name: string, areas = new Set(are
 		const a = areaOfPath(p, f.path, areas) ?? areaIn(p, front["关联"], areas);
 		if (a) count.set(a, (count.get(a) ?? 0) + 1);
 	}
+	if (libraryMode(p.settings) && count.size !== 1) return null;
 	return [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 }
 
@@ -64,7 +65,7 @@ export function areaOfFile(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames
 	if (isSourcePage(p, f)) return areaOfSource(p, f.basename, areas);
 	const here = areaOfPath(p, f.path, areas);
 	if (here) return here;
-	const own = areaIn(p, front["关联"], areas) ?? areaIn(p, front["关联领域"], areas);
+	const own = areaIn(p, front["领域"], areas) ?? areaIn(p, front["关联"], areas) ?? areaIn(p, front["关联领域"], areas);
 	if (own) return own;
 	for (const s of asArray(front["来源"])) {
 		const a = areaOfSource(p, linkName(String(s)), areas);
@@ -75,6 +76,7 @@ export function areaOfFile(p: FlowKitPlugin, f: TFile, areas = new Set(areaNames
 
 /** 来源 is metadata. A blogger may publish in multiple areas. */
 export function folderForMaterial(p: FlowKitPlugin, area: string | null, _source?: string | null): string {
+	if (libraryMode(p.settings)) return area && areaNames(p).includes(area) ? area : "其他";
 	return area ? areaDir(p, area) : p.settings.dirs.note;
 }
 
@@ -417,4 +419,14 @@ export class RepairModal extends Modal {
 		this.contentEl.empty();
 		this.after?.();
 	}
+}
+
+export function selectCategory(p: FlowKitPlugin, el: HTMLElement, current: string | undefined, change: (name: string) => void) {
+	if (!libraryMode(p.settings)) return;
+	new Setting(el).setName("分类").setDesc("新内容直接存入选中的一级文件夹，未选时放入其他。已有文章更新时保留原位置。")
+		.addDropdown(drop => {
+			drop.addOption("其他","其他");
+			for (const name of areaNames(p)) if (name !== "其他") drop.addOption(name,name);
+			drop.setValue(current || "其他").onChange(change);
+		});
 }

@@ -1,5 +1,6 @@
 import { homeFile } from "./utils";
-import { areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafolders";
+import { libraryMode, centralHome, libraryFiles, overviewPath } from "./utils";
+import { selectCategory, areaDir, areaOfSource, folderForMaterial, inAreaFolder } from "./areafolders";
 import { App, FuzzySuggestModal, Modal, Notice, Setting, TFile, TFolder, normalizePath } from "obsidian";
 import type { TAbstractFile } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
@@ -74,7 +75,7 @@ export async function setupVault(p: FlowKitPlugin, overwriteTemplates = false, s
 		await writeFile(p.app, top, topDesignContent(areaNames(p)));
 		written++;
 	}
-	const bases: Record<string, string> = homeBases(s);
+	const bases: Record<string, string> = centralHome(s) ? {} : homeBases(s);
 	for (const [name, content] of Object.entries(bases)) {
 		if (name === "项目总览.base") continue; // projects are gone: things with an end date are notes in their area
 		const path = homeFile(s, `${name}`);
@@ -123,6 +124,10 @@ export async function templateBlankNote(p: FlowKitPlugin, file: TFile): Promise<
 	const area = parts.length > 1 && areas.includes(parts[0]) ? parts[0] : null;
 	// only in a source's folder (投资/Mistery/); a topic folder (生意/营业执照/) holds plain notes
 	const source = area ? sourceFolderOf(p.app, s, file) : null;
+	if (libraryMode(s) && area && parts.length === 2 && !isFolderPageName(area, file.basename)) {
+		await p.app.vault.process(file, text => text.trim() ? text : "---\n来源:\n  - 我\n日期: " + moment().format("YYYY-MM-DD") + "\n---\n");
+		return;
+	}
 	if (!source) return; // notes are plain pages: nothing to add
 	// the folder already says the area and that it is collected material: only who wrote it
 	if ((await p.app.vault.read(file)).trim()) return;
@@ -357,7 +362,7 @@ export async function diaryFolder(p: FlowKitPlugin): Promise<number> {
 	if ((s.done ?? []).includes("diary-folder")) return 0;
 	const note = s.dirs.note || "笔记";
 	let n = 0;
-	if (s.capture.dailyFolder === note) {
+	if (s.capture.dailyFolder === note && !libraryMode(s)) {
 		const to = normalizePath(`${note}/${DIARY_DIR}`);
 		await ensureFolder(p.app, to);
 		const periodic = [s.capture.dailyPattern, s.periodic.weekPattern, s.periodic.monthPattern, s.periodic.quarterPattern, s.periodic.yearPattern].map((x) => moment().format(x).replace(/^[\d\-WQ]+/, ""));
@@ -383,7 +388,7 @@ export async function diaryFolder(p: FlowKitPlugin): Promise<number> {
  */
 export async function ensureNotesOverview(p: FlowKitPlugin): Promise<void> {
 	const s = p.settings;
-	if ((s.done ?? []).includes("notes-overview")) return;
+	if (centralHome(s) || (s.done ?? []).includes("notes-overview")) return;
 	const note = s.dirs.note || "笔记";
 	const path = normalizePath(`${note}/${note}总览.md`);
 	if (!p.app.vault.getAbstractFileByPath(path)) {
@@ -523,6 +528,7 @@ export function groupFor(p: FlowKitPlugin, kind: string | null): RouteGroup | un
 }
 
 export function folderFor(p: FlowKitPlugin, kind: ObjectKind, value: string | undefined): string {
+	if (libraryMode(p.settings) && kind === "Info") return p.settings.dirs.info;
 	if (kind === "Area") return p.settings.dirs.area;
 	const g = groupFor(p, kind);
 	if (!g) {
@@ -596,6 +602,7 @@ export class Router {
 /* ================= objects ================= */
 
 export interface CreateOptions {
+	category?: string;
 	kind: ObjectKind;
 	title: string;
 	status?: string;
@@ -608,6 +615,21 @@ export interface CreateOptions {
 export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<TFile> {
 	const s = p.settings;
 	let title = sanitizeFileName(o.title) || "未命名";
+	if (centralHome(s) && o.kind === "Area") {
+		const folder = title.replace(/总览$/, "");
+		if (!folder || ["主页","博主","工作台","附件","工具",".",".."].includes(folder)) throw new Error("请使用其他分类名");
+		const path = overviewPath(folder);
+		await ensureFolder(p.app, folder);
+		await ensureFolder(p.app, "主页");
+		const current = p.app.vault.getAbstractFileByPath(path);
+		const base = JSON.stringify({filters:{and:['file.ext == "md"', 'file.inFolder(' + JSON.stringify(folder) + ')']},
+			views:[{type:"table",name:"全部内容",order:["file.name","来源","日期"],sort:[{property:"日期",direction:"DESC"}]}]},null,2);
+		const text = folder === "健康" ? "```flowkit-health\n```\n\n```base\n"+base+"\n```\n" : base;
+		const page = current instanceof TFile ? current : await p.app.vault.create(path,text);
+		if (!(current instanceof TFile)) await addAreaToTopDesign(p,folder);
+		if (o.open !== false) await p.app.workspace.getLeaf("tab").openFile(page);
+		return page;
+	}
 	if (s.title.includeTimestamp && o.kind !== "Area") title = `${moment().format(s.title.dateFormat)} - ${title}`;
 	if (o.kind === "Info" && o.source && s.layout !== "area-folders") title = `${sanitizeFileName(o.source)} · ${title}`;
 	const tpl = await readTemplate(p, objectTemplatePath(p, o.kind), () => defaultObjectTemplate(s, o.kind));
@@ -621,7 +643,10 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 	if (s.layout === "area-folders") {
 		if (o.kind === "Area") {
 			folder = areaDir(p, title);
-			if (s.dirs.area === "") title = `${title}总览`; // 生意/生意总览.md
+			if (s.dirs.area === "" || libraryMode(s)) title = `${title}总览`; // 生意/生意总览.md
+		} else if (libraryMode(s) && (o.kind === "Info" || o.kind === "Note")) {
+			const area = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename.replace(/总览$/, "") : null;
+			folder = folderForMaterial(p, o.category ?? area);
 		} else if (o.kind === "Info") {
 			const relArea = o.relation && fileKind(p.app, s, o.relation) === "Area" ? o.relation.basename.replace(/总览$/, "") : null;
 			const src = o.source ? sanitizeFileName(o.source) : null;
@@ -630,7 +655,7 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 	}
 	await ensureFolder(p.app, folder);
 	const path = await uniquePath(p.app, folder, title);
-	if (o.kind === "Info" && o.source) await ensureSource(p, o.source);
+	if (o.kind === "Info" && o.source && o.source !== "我") await ensureSource(p, o.source);
 	const file = await p.app.vault.create(path, content);
 	await p.app.fileManager.processFrontMatter(file, (f) => {
 		if (o.kind !== "Note" && o.kind !== "Area") {
@@ -641,7 +666,12 @@ export async function createObject(p: FlowKitPlugin, o: CreateOptions): Promise<
 			} else if (o.status) f[s.statusProperty] = statusValue(o.status);
 		}
 		if (o.planEnd) f["计划结束"] = o.planEnd;
-		if (o.kind === "Info" && o.source) f["来源"] = [`[[${sanitizeFileName(o.source)}]]`];
+		if (o.kind === "Info" && o.source) f["来源"] = o.source === "我" ? ["我"] : [`[[${sanitizeFileName(o.source)}]]`];
+		if (libraryMode(s) && (o.kind === "Info" || o.kind === "Note")) {
+			if (o.kind === "Note" && !asArray(f["来源"]).length) f["来源"] = ["我"];
+			if (!f["日期"]) f["日期"] = moment().format("YYYY-MM-DD");
+			if (o.relation && fileKind(p.app,s,o.relation) === "Area") return;
+		}
 		if (o.relation) {
 			const rk = fileKind(p.app, s, o.relation);
 			const field = relationField(o.kind, rk);
@@ -666,8 +696,7 @@ export function relationField(kind: ObjectKind | null, target: ObjectKind | null
 }
 
 export function filesOfKind(p: FlowKitPlugin, kinds: ObjectKind[], openOnly = false): TFile[] {
-	return p.app.vault
-		.getMarkdownFiles()
+	return libraryFiles(p.app,p.settings)
 		.filter((f) => !isExcluded(p.settings, f.path))
 		.filter((f) => {
 			const k = fileKind(p.app, p.settings, f);
@@ -745,13 +774,21 @@ export function periodicPath(p: FlowKitPlugin, period: Period, date: Moment = mo
 	return normalizePath(`${s.capture.dailyFolder}/${date.format(pattern)}.md`);
 }
 
+export function personalText(p: FlowKitPlugin, content: string) {
+	if (!libraryMode(p.settings)) return content;
+	const header = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+	if (header && /^来源:/m.test(header[1])) return content;
+	const source = "来源:\n  - 我\n";
+	return header ? content.replace(/^---\r?\n/, "---\n" + source) : "---\n" + source + "---\n" + content;
+}
+
 export async function ensurePeriodic(p: FlowKitPlugin, period: Period, date: Moment = moment()): Promise<TFile> {
 	const path = periodicPath(p, period, date);
 	const existing = p.app.vault.getAbstractFileByPath(path);
 	if (existing instanceof TFile) return existing;
 	const tpl = await readTemplate(p, periodicTemplatePath(p, period), () => defaultPeriodicTemplate(p.settings, period));
 	const content = renderTemplate(tpl, { title: date.format("YYYY-MM-DD"), date: date.format("YYYY-MM-DD"), time: moment().format("HH:mm") });
-	return writeFile(p.app, path, content);
+	return writeFile(p.app, path, personalText(p, content));
 }
 
 export async function openPeriodic(p: FlowKitPlugin, period: Period) {
@@ -809,6 +846,7 @@ export function pickRelation(p: FlowKitPlugin, kinds: ObjectKind[] | "recent") {
 }
 
 export class CreateObjectModal extends Modal {
+	private category?: string;
 	private kind: ObjectKind;
 	private title = "";
 	private status = "Doing";
@@ -832,10 +870,11 @@ export class CreateObjectModal extends Modal {
 		const { contentEl } = this;
 		contentEl.empty();
 		const head = contentEl.createDiv("fk-modal-head");
-		head.createDiv({ cls: "fk-modal-title", text: `新建${KIND_LABEL[this.kind]}` });
+		const label = (k: ObjectKind) => libraryMode(this.p.settings) && k === "Info" ? "资料" : KIND_LABEL[k];
+		head.createDiv({ cls: "fk-modal-title", text: "新建" + label(this.kind) });
 		const seg = head.createDiv("fk-seg");
 		for (const k of VISIBLE_KINDS) {
-			const b = seg.createEl("button", { text: KIND_LABEL[k], cls: k === this.kind ? "is-active" : "" });
+			const b = seg.createEl("button", { text: label(k), cls: k === this.kind ? "is-active" : "" });
 			b.onclick = () => {
 				this.kind = k;
 				this.status = k === "Info" ? "Todo" : "Doing";
@@ -867,13 +906,15 @@ export class CreateObjectModal extends Modal {
 				};
 			}
 		}
+		const libraryItem = libraryMode(this.p.settings) && (this.kind === "Note" || this.kind === "Info");
+		if (libraryItem) selectCategory(this.p, contentEl, this.category, v => { this.category = v; this.render(); });
 		if (this.kind !== "Area") {
 			new Setting(contentEl)
 				.setName(this.kind === "Project" ? "所属领域" : "关联")
-				.setDesc(this.relation ? this.relation.basename : this.kind === "Project" ? (this.warnedNoArea ? "⚠️ 还没选领域。选一个，或者再点一次「创建」跳过" : "建议选一个，方便在领域页和报表里看到") : "可选：领域 / 项目")
+				.setDesc(this.relation ? this.relation.basename : this.kind === "Project" ? (this.warnedNoArea ? "⚠️ 还没选领域。选一个，或者再点一次「创建」跳过" : "建议选一个，方便在领域页和报表里看到") : libraryItem ? "可选：项目" : "可选：领域 / 项目")
 				.addButton((b) =>
 					b.setButtonText(this.relation ? "更换" : "选择").onClick(() => {
-						const kinds: ObjectKind[] = this.kind === "Project" ? ["Area"] : ["Project", "Area"];
+						const kinds: ObjectKind[] = this.kind === "Project" ? ["Area"] : libraryItem ? ["Project"] : ["Project", "Area"];
 						new FilePickerModal(this.p, filesOfKind(this.p, kinds, true), "选择关联对象", (f) => {
 							this.relation = f;
 							this.render();
@@ -901,7 +942,7 @@ export class CreateObjectModal extends Modal {
 			});
 		}
 		const foot = contentEl.createDiv("fk-modal-foot");
-		const folder = folderFor(this.p, this.kind, this.kind === "Note" ? undefined : this.status);
+		const folder = libraryItem ? (this.category || "其他") : folderFor(this.p, this.kind, this.kind === "Note" ? undefined : this.status);
 		foot.createSpan({ cls: "fk-muted", text: `→ ${folder || "/"}` });
 		const btn = foot.createEl("button", { cls: "mod-cta", text: "创建" });
 		btn.onclick = () => void this.submit();
@@ -925,6 +966,7 @@ export class CreateObjectModal extends Modal {
 			title: this.title,
 			status: this.status,
 			relation: this.relation,
+			category: this.category,
 			planEnd: this.planEnd || undefined,
 			source: this.source || undefined,
 		});
@@ -990,6 +1032,10 @@ export function areaStats(p: FlowKitPlugin): AreaStat[] {
 		if (!k || k === "Area") continue;
 		const front = fm(p.app, f);
 		let areasOf = resolve(f, front["关联领域"]).concat(resolve(f, front["关联"]));
+		if (libraryMode(p.settings) && (k === "Info" || k === "Note")) {
+			const dir = f.path.split("/")[0];
+			areasOf.push(centralHome(p.settings) ? overviewPath(dir) : dir + "/" + dir + "总览.md");
+		}
 		if (k === "Task") for (const pr of resolve(f, front["关联项目"])) areasOf = areasOf.concat(projectArea.get(pr) ?? []);
 		const done = statusOf(p.app, p.settings, f) === "Done";
 		for (const ap of new Set(areasOf)) {
@@ -1103,11 +1149,11 @@ export function tradeReviewBase(p: FlowKitPlugin): string {
 }
 
 export async function openTradeReview(p: FlowKitPlugin, date: Moment = moment()): Promise<void> {
-	const path = normalizePath(`${p.settings.capture.dailyFolder}/${date.format("YYYYMMDD")} - 交易复盘.md`);
+	const path = normalizePath(`${libraryMode(p.settings) ? "投资" : p.settings.capture.dailyFolder}/${date.format("YYYYMMDD")} - 交易复盘.md`);
 	let file = p.app.vault.getAbstractFileByPath(path);
 	if (!(file instanceof TFile)) {
 		const tpl = await readTemplate(p, tradeReviewTemplatePath(p), () => defaultTradeReviewTemplate(p));
-		file = await writeFile(p.app, path, renderTemplate(tpl, { title: date.format("YYYY-MM-DD"), date: date.format("YYYY-MM-DD"), time: moment().format("HH:mm") }));
+		file = await writeFile(p.app, path, personalText(p, renderTemplate(tpl, { title: date.format("YYYY-MM-DD"), date: date.format("YYYY-MM-DD"), time: moment().format("HH:mm") })));
 	}
 	await p.app.workspace.getLeaf(false).openFile(file as TFile);
 }
@@ -1679,6 +1725,7 @@ export async function flattenTemplates(p: FlowKitPlugin): Promise<number> {
  */
 /** 主页/ held only 顶层设计 and 总览: put them at the vault root and drop the folder */
 export async function flattenHome(p: FlowKitPlugin): Promise<string> {
+	if (centralHome(p.settings)) return "";
 	const s = p.settings;
 	if (!s.dirs.home) return "";
 	const dir = p.app.vault.getAbstractFileByPath(normalizePath(s.dirs.home));
@@ -1707,6 +1754,7 @@ export function tradeArea(p: FlowKitPlugin): TFile | null {
 
 /** 总览 is gone: its only unique part, the trade-review table, moves to the 投资 page */
 export async function dropOverview(p: FlowKitPlugin): Promise<string> {
+	if (centralHome(p.settings)) return "";
 	const s = p.settings;
 	if ((s.done ?? []).includes("drop-overview")) return "";
 	const msgs: string[] = [];
@@ -1763,6 +1811,7 @@ export function mergeAreaTables(t: string, block: string): string {
 }
 
 export async function upgradeHomeBases(p: FlowKitPlugin): Promise<string> {
+	if (centralHome(p.settings)) return "";
 	const s = p.settings;
 	const msgs: string[] = [];
 	// 笔记总览 + 信息总览 → one 总览 (renamed in place so links keep working)
@@ -1905,6 +1954,7 @@ export function areaNames(p: FlowKitPlugin): string[] {
 	return filesOfKind(p, ["Area"])
 		.map((f) => {
 			const parts = f.path.split("/");
+			if (libraryMode(p.settings)) return f.basename.replace(/总览$/, "");
 			return parts.length === 2 && isFolderPageName(parts[0], f.basename) ? parts[0] : f.basename;
 		})
 		.sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
@@ -1918,9 +1968,10 @@ function topSectionFor(p: FlowKitPlugin, file: TAbstractFile): string {
 	if (names.includes(top) && file.path.includes("/")) return top;
 	if (file instanceof TFile && file.extension === "md") {
 		const front = fm(p.app, file);
-		for (const v of [...asArray(front["关联"]), ...asArray(front["关联领域"])]) {
+		for (const v of [...asArray(front["领域"]), ...asArray(front["关联"]), ...asArray(front["关联领域"])]) {
 			const n = String(v).replace(/^\[\[|\]\]$/g, "").split("|")[0].split("/").pop()!.trim();
 			if (names.includes(n)) return n;
+			if (names.includes(n.replace(/总览$/, ""))) return n.replace(/总览$/, "");
 		}
 	}
 	return "其他";
@@ -1969,6 +2020,7 @@ export async function addAreaToTopDesign(p: FlowKitPlugin, name: string) {
 }
 
 export function topDesignPath(p: FlowKitPlugin): string {
+	if (centralHome(p.settings)) return "顶层设计.md";
 	return homeFile(p.settings, `顶层设计.md`);
 }
 

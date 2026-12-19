@@ -2,12 +2,12 @@ import { MarkdownRenderChild, TFile, normalizePath } from "obsidian";
 import { moment, Moment } from "./moment";
 import type FlowKitPlugin from "./main";
 import { healthData } from "./health";
-import { asArray, ensureFolder, fm, isBloggerPage, isExcluded } from "./utils";
+import { fileKind, libraryMode, asArray, ensureFolder, fm, isBloggerPage, isExcluded } from "./utils";
 
 /**
  * Two live blocks:
  *  ```flowkit-review```  on 笔记/每周回顾.md — what came in this week, what still waits to be sorted,
- *                       博主 without a 可信度, body numbers this week vs last, this week's 交易复盘.
+ *                       body numbers this week vs last, this week's 交易复盘.
  *  ```flowkit-adopted``` on a 博主 page — the 交易复盘 whose 参考 points at this person or at
  *                       something they wrote: the evidence for 可信度.
  */
@@ -46,6 +46,7 @@ function list(p: FlowKitPlugin, sec: HTMLElement, files: TFile[], meta: (f: TFil
 }
 
 const isCollected = (p: FlowKitPlugin, f: TFile) => {
+	if (libraryMode(p.settings)) return fileKind(p.app,p.settings,f) === "Info";
 	const front = fm(p.app, f);
 	return !!String(front["链接"] ?? "").trim() || asArray(front["来源"]).length > 0;
 };
@@ -66,15 +67,11 @@ export function renderReview(p: FlowKitPlugin, el: HTMLElement) {
 	list(p, section(root, "本周新进的资料", `${newIn.length} 篇`), newIn, (f) => f.parent?.path ?? "", "这周还没有新资料");
 
 	// 2 待整理
-	const waiting = files.filter((f) => f.parent?.path === note && isCollected(p, f) && !f.path.startsWith(`${diary}/`)).sort((a, b) => b.stat.ctime - a.stat.ctime);
-	list(p, section(root, "待整理", waiting.length ? `${waiting.length} 篇还在「${note}」里，拖进对应的领域` : ""), waiting, (f) => moment(f.stat.ctime).format("M/D"), "都整理好了");
+	const waiting = files.filter((f) => libraryMode(s) ? isCollected(p,f) && f.parent?.path === "其他" : f.parent?.path === note && isCollected(p, f) && !f.path.startsWith(`${diary}/`)).sort((a, b) => b.stat.ctime - a.stat.ctime);
+	list(p, section(root, "待整理", waiting.length && libraryMode(s) ? waiting.length + " 篇资料在其他中" : waiting.length ? `${waiting.length} 篇还在「${note}」里，拖进对应的领域` : ""), waiting, (f) => moment(f.stat.ctime).format("M/D"), "都整理好了");
 
-	// 3 博主档案待补
-	const unrated = files.filter((f) => isBloggerPage(f) && !String(fm(p.app, f)["可信度"] ?? "").trim());
-	list(p, section(root, "博主档案待补", unrated.length ? "还没填可信度" : ""), unrated, (f) => String(fm(p.app, f)["平台"] ?? ""), "每个博主都评过了");
-
-	// 4 身体：本周 vs 上周
-	const sec4 = section(root, "身体", "本周平均 · 上周平均");
+	// 3 身体：本周 vs 上周
+	const healthSection = section(root, "身体", "本周平均 · 上周平均");
 	const data = healthData(p);
 	const avg = (from: Moment, key: string) => {
 		const v: number[] = [];
@@ -84,7 +81,7 @@ export function renderReview(p: FlowKitPlugin, el: HTMLElement) {
 		}
 		return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 	};
-	const grid = sec4.createDiv("fk-rv-health");
+	const grid = healthSection.createDiv("fk-rv-health");
 	let any = false;
 	for (const m of s.health) {
 		const a = avg(start, m.key);
@@ -102,9 +99,9 @@ export function renderReview(p: FlowKitPlugin, el: HTMLElement) {
 			v.createSpan({ cls: better ? "fk-rv-up" : "fk-rv-down", text: a > b ? " ↑" : " ↓" });
 		}
 	}
-	if (!any) sec4.createDiv({ cls: "fk-rv-empty", text: "这两周还没有身体数据" });
+	if (!any) healthSection.createDiv({ cls: "fk-rv-empty", text: "这两周还没有身体数据" });
 
-	// 5 本周交易复盘
+	// 4 本周交易复盘
 	const trades = files
 		.filter((f) => String(fm(p.app, f)["复盘类型"] ?? "") === "交易")
 		.filter((f) => {

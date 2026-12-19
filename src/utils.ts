@@ -110,6 +110,8 @@ export function isFolderPageName(folder: string, basename: string): boolean {
 
 /** an area's page inside its root folder, whichever of the two names it uses */
 export function areaPageIn(app: App, folder: string): TFile | null {
+	const central = app.vault.getAbstractFileByPath(overviewPath(folder));
+	if (central instanceof TFile) return central;
 	for (const name of [folder, `${folder}总览`]) {
 		const f = app.vault.getAbstractFileByPath(`${folder}/${name}.md`);
 		if (f instanceof TFile) return f;
@@ -117,12 +119,33 @@ export function areaPageIn(app: App, folder: string): TFile | null {
 	return null;
 }
 
+/** Single category is represented by the file's root folder. */
+export function libraryMode(s: FlowKitSettings) {
+	return s.layout === "area-folders" && s.dirs.area === "" && s.dirs.note === "其他" && s.dirs.info === "其他";
+}
+
+export function centralHome(s: FlowKitSettings) {
+	return libraryMode(s) && s.dirs.home === "主页";
+}
+
+export function overviewPath(folder: string) {
+	return "主页/" + folder + "总览." + (folder === "健康" ? "md" : "base");
+}
+
+export function libraryFiles(app: App, s: FlowKitSettings): TFile[] {
+	return centralHome(s) ? app.vault.getFiles().filter(f => f.extension === "md" || isAreaByPlace(s,f)) : app.vault.getMarkdownFiles();
+}
+
 export function isAreaByPlace(settings: FlowKitSettings, file: TFile): boolean {
 	if (settings.layout !== "area-folders" || settings.dirs.area !== "") return false;
 	const parts = file.path.split("/");
+	if (centralHome(settings)) {
+		const folder = file.basename.replace(/总览$/, "");
+		return !!folder && folder !== BLOGGER_DIR && folder !== "主页" && file.path === overviewPath(folder);
+	}
 	if (file.extension !== "md" || parts.length !== 2 || !isFolderPageName(parts[0], file.basename)) return false;
 	const own = new Set([...Object.values(settings.dirs), ...settings.excludedFolders, settings.templateFolder.split("/")[0], BLOGGER_DIR].filter(Boolean));
-	return !own.has(parts[0]);
+	return (libraryMode(settings) && parts[0] === "其他") || !own.has(parts[0]);
 }
 
 function isAreaPage(app: App, settings: FlowKitSettings, page: TFile): boolean {
@@ -165,11 +188,21 @@ export function sourceFolderOf(app: App, settings: FlowKitSettings, file: TFile)
 export function fileKind(app: App, settings: FlowKitSettings, file: TFile): ObjectKind | null {
 	const cache = app.metadataCache.getFileCache(file);
 	const k = kindOf(settings, cache);
-	if (k || file.extension !== "md") return k;
+	if (k) return k;
+	if (file.extension !== "md") return isAreaByPlace(settings,file) ? "Area" : null;
 	if (isAreaByPlace(settings, file)) return "Area";
 	// plain notes carry no 类型: a note is any untyped page in 笔记/ or inside an area folder
 	const parts = file.path.split("/");
 	if (parts.length < 2) return null;
+	if (libraryMode(settings)) {
+		if (parts.length !== 2 || parts[0] === BLOGGER_DIR) return null;
+		const index = areaPageIn(app, parts[0]);
+		if (!index || index === file || !isAreaByPlace(settings, index)) return null;
+		const front = cache?.frontmatter;
+		const sources = asArray(front?.["来源"]);
+		if (sources.includes("我")) return "Note";
+		return sources.length || front?.["链接"] ? "Info" : "Note";
+	}
 	const note = settings.dirs.note;
 	if (note && file.path.startsWith(`${note}/`)) return "Note";
 	if (isSourceByPlace(app, settings, file)) return null;
@@ -205,7 +238,7 @@ export function linkTo(app: App, target: TFile, from: string): string {
 }
 
 export function wikiLink(target: TFile): string {
-	return `[[${target.basename}]]`;
+	return `[[${target.extension === "base" ? target.name : target.basename}]]`;
 }
 
 export function parseDate(v: unknown): Date | null {

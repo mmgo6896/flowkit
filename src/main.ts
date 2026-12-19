@@ -1,3 +1,4 @@
+import { libraryMode } from "./utils";
 import { groupAttachments } from "./localimages";
 import { renameTypeProperty } from "./typerename";
 import { chatPostId, migrateChatArchive, rerenderChat } from "./chatimport";
@@ -24,7 +25,7 @@ import {
 import { FlowPanelView, PANEL_VIEW, PanelTab } from "./panel";
 import { REPORT_VIEW, ReportView } from "./report";
 import { FocusService, ReminderService, ScheduleModal, selectionToScratch, timestampExtension } from "./services";
-import { FlowKitSettings, mergeSettings, migrateSettings } from "./settings";
+import { FlowKitSettings, mergeSettings, migrateSettings, restoreLibrary } from "./settings";
 import { TodoIndex, setDueOnCurrentLine } from "./todos";
 import { addExplorerButton, collapseAll, smartExpand, toggleSmart } from "./explorer";
 import { ConvertTasksModal, ensureTemplateHealthFields } from "./health";
@@ -41,6 +42,7 @@ export default class FlowKitPlugin extends Plugin {
 	async onload() {
 		const raw = await this.loadData();
 		this.settings = mergeSettings(raw);
+		if (await restoreLibrary(this.settings, path => this.app.vault.adapter.exists(path))) await this.saveSettings();
 		registerHealthBlock(this);
 		registerReviewBlocks(this);
 		if (!raw) {
@@ -347,14 +349,15 @@ export default class FlowKitPlugin extends Plugin {
 		if (v instanceof FlowPanelView) v.setTab(tab);
 	}
 
-	async openReport() {
+	async openReport(home = false) {
 		if (!this.settings.features.reports) return void new Notice("报表功能已关闭");
 		const existing = this.app.workspace.getLeavesOfType(REPORT_VIEW)[0];
 		if (existing) {
 			await this.app.workspace.revealLeaf(existing);
 			await (existing as any).loadIfDeferred?.();
 			if (existing.view instanceof ReportView) {
-				existing.view.refresh();
+				if (home) existing.view.showOverview();
+				else existing.view.refresh();
 				return;
 			}
 			// stale / half-loaded tab: rebuild it in place
@@ -384,7 +387,7 @@ export default class FlowKitPlugin extends Plugin {
 
 	private async startupOpen() {
 		const s = this.settings;
-		if (s.startupOpen === "report") await this.openReport();
+		if (s.startupOpen === "report") await this.openReport(libraryMode(s));
 		else if (s.startupOpen === "daily") await openPeriodic(this, "day");
 		else if (s.startupOpen === "custom" && s.startupPath) {
 			const f = this.app.vault.getAbstractFileByPath(s.startupPath);
@@ -404,7 +407,7 @@ export default class FlowKitPlugin extends Plugin {
 
 		cmd("create-note", "创建笔记", () => new CreateObjectModal(this, "Note").open());
 		cmd("create-area", "创建领域", () => new CreateObjectModal(this, "Area").open());
-		cmd("create-info", "创建信息", () => new CreateObjectModal(this, "Info").open());
+		cmd("create-info", libraryMode(this.settings) ? "创建资料" : "创建信息", () => new CreateObjectModal(this, "Info").open());
 
 		cmd("top-design", "打开顶层设计", () => openTopDesign(this));
 		cmd("today", "打开今日日笔记", () => openPeriodic(this, "day"));
@@ -433,10 +436,10 @@ export default class FlowKitPlugin extends Plugin {
 		cmd("cleanup", "清理出厂示例", () => new CleanupModal(this).open());
 		cmd("convert-tasks", "把任务文件转成待办勾选框", () => new ConvertTasksModal(this).open());
 		this.addCommand({ id: "pin-top-design", name: "把当前笔记加入顶层设计", callback: () => { const f = this.app.workspace.getActiveFile(); if (f) void pinToTopDesign(this, f); else new Notice("先打开一篇笔记"); } });
-		this.addCommand({ id: "source-folders", name: "按领域整理资料（保留独立博主页）", callback: () => new SourceFoldersModal(this).open() });
+		if (!libraryMode(this.settings)) this.addCommand({ id: "source-folders", name: "按领域整理资料（保留独立博主页）", callback: () => new SourceFoldersModal(this).open() });
 		this.addCommand({ id: "repair-layout", name: "收拾残留（模板副本、调试文件夹、Inbox）", callback: () => new RepairModal(this).open() });
 		this.addCommand({ id: "drop-projects", name: "去掉「项目」（项目页挪进领域文件夹）", callback: () => new DropProjectsModal(this).open() });
-		this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
+		if (!libraryMode(this.settings)) this.addCommand({ id: "area-folders", name: "把领域放到主目录（取消「领域」「信息」文件夹）", callback: () => new AreaFoldersModal(this).open() });
 		this.addCommand({
 			id: "rerender-chat",
 			name: "重新排版这篇聊天（按存档重建原文，图片存到本地）",

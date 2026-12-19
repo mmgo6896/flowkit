@@ -1,4 +1,5 @@
-import { tradeArea } from "./core";
+import { libraryMode, libraryFiles } from "./utils";
+import { FilePickerModal, tradeArea } from "./core";
 import { homeFile } from "./utils";
 import { ItemView, TFile, WorkspaceLeaf, normalizePath, setIcon } from "obsidian";
 import { moment, Moment, MomentInput } from "./moment";
@@ -76,6 +77,12 @@ export class ReportView extends ItemView {
 	private debounced() {
 		if (this.t) window.clearTimeout(this.t);
 		this.t = window.setTimeout(() => this.refresh(), 1500);
+	}
+
+	showOverview() {
+		this.tab = "overview";
+		if (this.body) this.body.scrollTop = 0;
+		this.refresh();
 	}
 
 	refresh() {
@@ -302,7 +309,7 @@ export class ReportView extends ItemView {
 	private collect() {
 		const s = this.p.settings;
 		this.objs = [];
-		for (const f of this.p.app.vault.getMarkdownFiles()) {
+		for (const f of libraryFiles(this.p.app,s)) {
 			if (isExcluded(s, f.path)) continue;
 			const kind = fileKind(this.p.app, s, f);
 			if (!kind) continue;
@@ -398,7 +405,7 @@ export class ReportView extends ItemView {
 			const added = list.filter((o) => o.created > weekAgo).length;
 			const go =
 				k === "Area" ? () => { this.tab = "areas"; this.refresh(); }
-				: k === "Note" ? () => this.revealFolder(this.p.settings.dirs.note)
+				: k === "Note" ? () => { this.tab = "notes"; this.refresh(); }
 				: k === "Info" ? () => { this.tab = "info"; this.refresh(); }
 				: () => this.openBase(baseFor[k]);
 			this.kpi(kpis, open, k === "Note" || k === "Area" ? `${KIND_LABEL[k]}` : `未完成${KIND_LABEL[k]}`, `本周 +${added}`, go, TONES[i]);
@@ -600,13 +607,18 @@ export class ReportView extends ItemView {
 	}
 
 	/* ---------- notes ---------- */
+	private browseItems(items: Obj[]) {
+		if (!libraryMode(this.p.settings)) return this.revealFolder(this.p.settings.dirs.note);
+		new FilePickerModal(this.p, items.map(o => o.file), "按标题查找", file => this.openFileTab(file), file => file.basename + " · " + file.path.split("/")[0]).open();
+	}
+
 	private notes() {
 		const list = this.of("Note");
 		const by = (u: NoteUse) => list.filter((o) => o.use === u);
 		const ideas = by("想法");
 		const kpis = this.body.createDiv("fk-kpi-row");
-		this.kpi(kpis, ideas.length, "想法", `本月 +${ideas.filter((o) => o.created > moment().startOf("month").valueOf()).length}`, () => this.revealFolder(this.p.settings.dirs.note), "accent");
-		this.kpi(kpis, by("日记").length, "日记", "", () => this.revealFolder(this.p.settings.dirs.note), "blue");
+		this.kpi(kpis, ideas.length, "想法", `本月 +${ideas.filter((o) => o.created > moment().startOf("month").valueOf()).length}`, () => this.browseItems(ideas), "accent");
+		this.kpi(kpis, by("日记").length, "日记", "", () => this.browseItems(by("日记")), "blue");
 		this.kpi(kpis, by("复盘").length, "交易复盘", "", () => this.openTrades(), "violet");
 		this.kpi(kpis, list.filter((o) => o.created > Date.now() - 7 * DAY).length, "本周新增", "", undefined, "amber");
 
@@ -616,14 +628,14 @@ export class ReportView extends ItemView {
 		// ideas by area
 		const byArea = new Map<string, number>();
 		for (const o of ideas) {
-			const names = asArray(fm(this.p.app, o.file)["关联领域"]).map((x) => x.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
+			const names = libraryMode(this.p.settings) ? [o.file.path.split("/")[0]] : asArray(fm(this.p.app, o.file)["关联领域"]).map((x) => x.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
 			if (!names.length) byArea.set("未关联领域", (byArea.get("未关联领域") ?? 0) + 1);
 			for (const n of new Set(names)) byArea.set(n, (byArea.get(n) ?? 0) + 1);
 		}
 		hbars(this.card(g, "想法按领域"), [...byArea.entries()].sort((a, b) => b[1] - a[1]).map(([label, value], i) => ({ label, value, tone: label === "未关联领域" ? "slate" : TONES[i % TONES.length] })));
 
 		heatmap(this.card(this.body, "写作热力图 · 每天新建的笔记"), this.byDay(list.map((o) => o.created)), this.p.settings.report.heatmapDays, " 篇");
-		this.fileList(this.card(this.body, "最近的想法", "", { label: "查看全部", run: () => this.revealFolder(this.p.settings.dirs.note) }),
+		this.fileList(this.card(this.body, "最近的想法", "", { label: "查看全部", run: () => this.browseItems(ideas) }),
 			[...ideas].sort((a, b) => b.modified - a.modified).slice(0, 12).map((o) => ({ file: o.file, meta: moment(o.modified).fromNow() })), "还没有想法笔记");
 	}
 
@@ -632,7 +644,7 @@ export class ReportView extends ItemView {
 		const list = this.of("Info");
 		const withStatus = !!groupFor(this.p, "Info");
 		const kpis = this.body.createDiv("fk-kpi-row");
-		this.kpi(kpis, list.length, "全部信息", "", () => this.revealFolder(this.p.settings.dirs.note));
+		this.kpi(kpis, list.length, "全部信息", "", () => this.browseItems(list));
 		this.kpi(kpis, list.filter((o) => o.created > Date.now() - 7 * DAY).length, "本周收藏", "", undefined, "blue");
 		this.kpi(kpis, list.filter((o) => o.created > moment().startOf("month").valueOf()).length, "本月收藏", "", undefined, "violet");
 		const g = this.grid("2");
@@ -645,7 +657,7 @@ export class ReportView extends ItemView {
 		for (const o of list) {
 			const front = fm(this.p.app, o.file);
 			const names = asArray(front["关联"]).concat(asArray(front["关联领域"])).map((x) => x.replace(/^\[\[|\]\]$/g, "").split("|")[0]);
-			const areas = names.filter((n) => this.objs.some((a) => a.kind === "Area" && a.file.basename === n));
+			const areas = libraryMode(this.p.settings) ? [o.file.path.split("/")[0]] : names.filter((n) => this.objs.some((a) => a.kind === "Area" && a.file.basename === n));
 			if (!areas.length) byArea.set("未关联领域", (byArea.get("未关联领域") ?? 0) + 1);
 			for (const a of new Set(areas)) byArea.set(a, (byArea.get(a) ?? 0) + 1);
 		}

@@ -103,7 +103,7 @@ export async function addHealthBlock(p: FlowKitPlugin): Promise<boolean> {
 	if ((s.done ?? []).includes("health-block")) return false;
 	const page = areaPageIn(p.app, "健康");
 	let added = false;
-	if (page) {
+	if (page instanceof TFile) {
 		const t = await p.app.vault.read(page);
 		if (!t.includes("```flowkit-health")) {
 			const block = "```flowkit-health\n```\n\n";
